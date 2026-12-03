@@ -64,13 +64,14 @@ Anchor your first offer below target and move up in small steps; `get_offer_stat
 
 ## MCP tool reference
 
-33 tools. The 13 writes appear only with `--allow-writes`.
+38 tools. The 13 writes appear only with `--allow-writes`.
 
 **Reads:** `session_status`, `search`, `suggest`, `get_item`, `get_seller`,
 `seller_items`, `list_categories`, `list_inbox`, `get_conversation`,
 `unread_count`, `list_purchases` (`tab`), `list_sales` (`tab`),
 `get_offer_constraints`, `get_offer_status`, `list_favorites`,
-`list_saved_searches`, `saved_search_results`, `saved_search_hits`, `check_saved_search`, `monitor_saved_searches`.
+`list_saved_searches`, `saved_search_results`, `saved_search_hits`, `check_saved_search`, `monitor_saved_searches`, `list_snapshots`, `get_snapshot`,
+`compare_snapshots`, `list_checkpoints`, `set_checkpoint`.
 
 **Writes:** `set_favorite`, `send_message` (`item_id` **or** `conversation_id`),
 `send_offer`, `respond_offer`, `counter_offer`, `publish_item`, `edit_item`,
@@ -82,7 +83,7 @@ so Wallapop notifies new matches; `saved_search_hits` returns the unseen-match
 counter, `check_saved_search` finds the id of an existing one and
 `remove_saved_search` deletes it. CLI: `wallapop alert save|check|hits|remove`.
 
-For recurring monitoring call `monitor_saved_searches(run_id, search_ids?, max_pages_per_search=20)`. The first complete scan per search (or changed filters) seeds a silent baseline. Later scans return new IDs and price drops, deduplicated across searches. Reuse the same run ID for retries; use a new ID for each scheduled run. Failed or truncated scans do not advance history. Conflicting prices for the same ID are deferred until a consistent observation; the response reports a price_conflicts count. History and successful run responses are stored in `monitor-<account-hash>.sqlite3` in the persistent config directory. Scheduling and notification delivery remain external; consumers deduplicate replayed deliveries by event ID. No history migration needed.
+For recurring monitoring call `monitor_saved_searches(run_id, search_ids?, max_pages_per_search=20)` to capture a complete immutable snapshot. Reuse run_id for retries. Scanning never advances checkpoints. Use `list_checkpoints` to resolve your named pointer; if missing, read the whole snapshot with `get_snapshot` or explicitly establish an initial checkpoint according to your policy. Otherwise compare the pointer to the new snapshot using `compare_snapshots`. Consume all pages before calling `set_checkpoint(name, snapshot_id)` after successful processing and delivery. Serialize runs sharing one checkpoint; separate consumers use separate names. Rewind explicitly or compare any historical pair with the same selection. A changed set of saved searches or filters is flagged; not_observed does not mean sold. Conflicting or unknown prices are not evidence of price drops. Account-scoped SQLite history is retained without automatic pruning. Old baseline tables are untouched but cannot reconstruct complete snapshots; the first new capture starts snapshot history. This changes the monitoring response contract; migrate consumers before deployment.
 
 `search` and `saved_search_results` share compact listing fields. `search(detail=true)` restores the previous full record. Missing public URLs are null rather than triggering hidden detail requests; use `get_item` for selected items. Saved search results accept `pages` (1–20).
 
