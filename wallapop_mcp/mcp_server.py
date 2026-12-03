@@ -285,25 +285,12 @@ def seller_items(user_id: str, pages: int = 1, limit: int = 25) -> list:
     return _jsonable([i.to_dict() for i in items])
 
 
-def suggest(keyword: str, limit: int = 10) -> list:
-    """Autocomplete suggestions for a search keyword, as the web search box shows them."""
-    with _lock:
-        return _jsonable(_c().suggest(keyword, limit=max(1, min(limit, 25))))
-
-
 def list_favorites(pages: int = 1) -> list:
     """List the listings the signed-in account has favorited."""
     _require_session()
     with _lock:
         items = _c().favorite_lists(pages=max(1, min(pages, 5)))
     return _jsonable([i.to_dict() for i in items])
-
-
-def saved_search_hits() -> dict:
-    """Total new listings across the account's saved searches (the web's badge counter)."""
-    _require_session()
-    with _lock:
-        return {"hits": _c().saved_search_hits()}
 
 
 def list_saved_searches() -> list:
@@ -659,11 +646,9 @@ _READ_TOOLS = {
     "offer_get_constraints": get_offer_constraints,
     "offer_get_status": get_offer_status,
     "seller_list_items": seller_items,
-    "item_suggest": suggest,
     "account_list_favorites": list_favorites,
     "saved_search_list": list_saved_searches,
     "saved_search_results": saved_search_results,
-    "saved_search_hits": saved_search_hits,
     "saved_search_check": check_saved_search,
     "saved_search_scan": monitor_saved_searches,
     "saved_search_list_snapshots": list_snapshots,
