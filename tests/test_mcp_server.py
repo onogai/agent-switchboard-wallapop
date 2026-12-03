@@ -14,8 +14,8 @@ READ_TOOLS = {
     "account_status", "item_search", "item_get", "seller_get", "category_list",
     "message_list_conversations", "message_get_conversation", "message_unread_count", "account_list_purchases",
     "account_list_sales", "offer_get_constraints", "offer_get_status",
-    "seller_list_items", "item_suggest", "account_list_favorites", "saved_search_list",
-    "saved_search_results", "saved_search_hits",
+    "seller_list_items", "account_list_favorites", "saved_search_list",
+    "saved_search_results",
     "saved_search_check", "saved_search_scan",
     "saved_search_list_snapshots", "saved_search_get_snapshot", "saved_search_compare_snapshots", "saved_search_list_checkpoints", "saved_search_set_checkpoint",
 }
