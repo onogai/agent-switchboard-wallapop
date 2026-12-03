@@ -645,19 +645,48 @@ def delete_item(item_id: ItemRef) -> dict:
         return _known_error(exc)
 
 
-_READ_TOOLS = [
-    session_status, search, get_item, get_seller, list_categories, list_inbox,
-    get_conversation, unread_count, list_purchases, list_sales,
-    get_offer_constraints, get_offer_status, seller_items, suggest,
-    list_favorites, list_saved_searches, saved_search_results,
-    saved_search_hits, check_saved_search, monitor_saved_searches,
-    list_snapshots, get_snapshot, compare_snapshots, list_checkpoints, set_checkpoint,
-]
-_WRITE_TOOLS = [
-    set_favorite, send_message, send_offer, respond_offer, counter_offer,
-    publish_item, edit_item, reserve_item, mark_sold, pause_item,
-    delete_item, save_search, remove_saved_search,
-]
+_READ_TOOLS = {
+    "account_status": session_status,
+    "item_search": search,
+    "item_get": get_item,
+    "seller_get": get_seller,
+    "category_list": list_categories,
+    "message_list_conversations": list_inbox,
+    "message_get_conversation": get_conversation,
+    "message_unread_count": unread_count,
+    "account_list_purchases": list_purchases,
+    "account_list_sales": list_sales,
+    "offer_get_constraints": get_offer_constraints,
+    "offer_get_status": get_offer_status,
+    "seller_list_items": seller_items,
+    "item_suggest": suggest,
+    "account_list_favorites": list_favorites,
+    "saved_search_list": list_saved_searches,
+    "saved_search_results": saved_search_results,
+    "saved_search_hits": saved_search_hits,
+    "saved_search_check": check_saved_search,
+    "saved_search_scan": monitor_saved_searches,
+    "saved_search_list_snapshots": list_snapshots,
+    "saved_search_get_snapshot": get_snapshot,
+    "saved_search_compare_snapshots": compare_snapshots,
+    "saved_search_list_checkpoints": list_checkpoints,
+    "saved_search_set_checkpoint": set_checkpoint,
+}
+_WRITE_TOOLS = {
+    "account_set_favorite": set_favorite,
+    "message_send": send_message,
+    "offer_create": send_offer,
+    "offer_respond": respond_offer,
+    "offer_counter": counter_offer,
+    "my_listing_publish": publish_item,
+    "my_listing_edit": edit_item,
+    "my_listing_reserve": reserve_item,
+    "my_listing_mark_sold": mark_sold,
+    "my_listing_pause": pause_item,
+    "my_listing_delete": delete_item,
+    "saved_search_create": save_search,
+    "saved_search_delete": remove_saved_search,
+}
 
 
 def build_server(allow_writes: bool):
@@ -680,11 +709,11 @@ def build_server(allow_writes: bool):
             "No checkout or payment."
         ),
     )
-    for fn in _READ_TOOLS:
-        mcp.tool(name=fn.__name__)(fn)
+    for name, fn in _READ_TOOLS.items():
+        mcp.tool(name=name)(fn)
     if allow_writes:
-        for fn in _WRITE_TOOLS:
-            mcp.tool(name=fn.__name__)(fn)
+        for name, fn in _WRITE_TOOLS.items():
+            mcp.tool(name=name)(fn)
     return mcp
 
 
