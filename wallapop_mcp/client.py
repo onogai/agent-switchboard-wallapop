@@ -32,7 +32,7 @@ from .config import (
 )
 from .diagnostics import diagnostic_message, safe_error_payload
 from .http import ApiError, NotSentError, Response, eprint, http_request, http_request_raw
-from .models import Item, compact_listing, deep_find, extract_items, first, normalize_item
+from .models import Item, compact_listing, coordinate_pair, deep_find, extract_items, first, listing_distance_km, normalize_item
 from .tokens import user_hash_of
 
 
@@ -1581,15 +1581,17 @@ class Wallapop:
         saved = next((s for s in self.list_saved_searches() if s["id"] == search_id), None)
         if saved is None:
             raise ApiError(f"saved search {search_id} not found")
-        return self._saved_search_pages(saved, next_page, result_search_id, pages=pages)
+        return self._saved_search_pages(saved, next_page, result_search_id, pages=pages, include_distance=True)
 
     def _saved_search_pages(self, saved: dict, next_page: Optional[str] = None,
-                            result_search_id: Optional[str] = None, *, pages: int = 1) -> dict:
+                            result_search_id: Optional[str] = None, *, pages: int = 1,
+                            include_distance: bool = False) -> dict:
         if next_page and not result_search_id:
             raise ValueError("result_search_id is required with next_page")
         if not 1 <= pages <= 100:
             raise ValueError("pages must be between 1 and 100")
         base = dict(saved["filters"])
+        center = coordinate_pair(base.get("latitude"), base.get("longitude"))
         base.setdefault("source", "search_box")
         base.setdefault("filters_source", "search_box")
         base.setdefault("order_by", "most_relevance")
@@ -1617,7 +1619,11 @@ class Wallapop:
             for raw in raw_items:
                 if not isinstance(raw, dict) or not raw.get("id"):
                     raise ApiError("saved search returned an item without an id")
-                listing = compact_listing(normalize_item(raw), raw.get("share_url") or raw.get("shareUrl"))
+                item = normalize_item(raw)
+                listing = compact_listing(item, raw.get("share_url") or raw.get("shareUrl"))
+                if include_distance:
+                    distance = listing_distance_km(item, center)
+                    listing["distance_km"] = round(distance, 2) if distance is not None else None
                 items.append(listing)
             next_page = first(deep_find(resp.data, "next_page")) or None
             if not next_page:

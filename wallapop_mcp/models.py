@@ -159,6 +159,7 @@ class Item:
     images: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
     price_known: bool = True
+    coordinates_known: bool = False
 
     @classmethod
     def from_raw(cls, raw: dict, fallback_user_id: Optional[str] = None) -> "Item":
@@ -181,6 +182,8 @@ class Item:
             reserved = bool(reserved or raw.get("is_reserved") or flags.get("reserved"))
         sold = bool(raw.get("is_sold") or flags.get("sold"))
         location = raw.get("location") or {}
+        if not isinstance(location, dict):
+            location = {}
         city = raw.get("city") or location.get("city") or ""
         if isinstance(city, dict):
             city = city.get("title") or ""
@@ -209,9 +212,8 @@ class Item:
         views = int(counters.get("views") or 0) if isinstance(counters, dict) else 0
         favorites = int(counters.get("favorites") or 0) if isinstance(counters, dict) else 0
         favorited = _flag(raw.get("favorited"))
-        loc = raw.get("location") or {}
-        latitude = float(loc.get("latitude") or 0.0) if isinstance(loc, dict) else 0.0
-        longitude = float(loc.get("longitude") or 0.0) if isinstance(loc, dict) else 0.0
+        coords = coordinate_pair(location.get("latitude"), location.get("longitude"))
+        latitude, longitude = coords if coords is not None else (0.0, 0.0)
         user = user or {}
         top_profile = bool((user.get("is_top_profile") or raw.get("is_top_profile")) or False)
         return cls(
@@ -239,6 +241,7 @@ class Item:
             favorited=favorited,
             latitude=latitude,
             longitude=longitude,
+            coordinates_known=coords is not None,
             top_profile=top_profile,
             images=extract_images(raw),
             url=f"{WEB_BASE}/item/{slug}" if slug else "",
@@ -273,6 +276,29 @@ class Item:
             "images": list(self.images),
             "url": self.url,
         }
+
+
+def coordinate_pair(latitude: Any, longitude: Any) -> Optional[tuple[float, float]]:
+    """Return a valid geographic pair, or None for absent/invalid coordinates."""
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        return None
+    try:
+        lat, lon = float(latitude), float(longitude)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def listing_distance_km(item: Item, center: Optional[tuple[float, float]]) -> Optional[float]:
+    """Great-circle distance from a search center to the reported listing location."""
+    if center is None or not item.coordinates_known:
+        return None
+    lat1, lon1 = map(math.radians, center)
+    lat2, lon2 = map(math.radians, (item.latitude, item.longitude))
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371.0088 * 2 * math.asin(math.sqrt(max(0.0, min(1.0, a))))
 
 
 def compact_listing(item: Item, url: Optional[str] = None) -> dict:

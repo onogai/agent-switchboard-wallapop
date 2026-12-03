@@ -11,18 +11,19 @@ import wallapop_mcp.mcp_server as mcp_server
 from wallapop_mcp.photo_inputs import OpenAIFile
 
 READ_TOOLS = {
-    "session_status", "search", "get_item", "get_seller", "list_categories",
-    "list_inbox", "get_conversation", "unread_count", "list_purchases",
-    "list_sales", "get_offer_constraints", "get_offer_status",
-    "seller_items", "suggest", "list_favorites", "list_saved_searches",
-    "saved_search_results", "saved_search_hits",
-    "check_saved_search", "monitor_saved_searches",
+    "account_status", "item_search", "item_get", "seller_get", "category_list",
+    "message_list_conversations", "message_get_conversation", "message_unread_count", "account_list_purchases",
+    "account_list_sales", "offer_get_constraints", "offer_get_status",
+    "seller_list_items", "account_list_favorites", "saved_search_list",
+    "saved_search_results",
+    "saved_search_check", "saved_search_scan",
+    "saved_search_list_snapshots", "saved_search_get_snapshot", "saved_search_compare_snapshots", "saved_search_list_checkpoints", "saved_search_set_checkpoint",
 }
 WRITE_TOOLS = {
-    "set_favorite", "send_message", "send_offer", "respond_offer",
-    "counter_offer", "publish_item", "edit_item", "reserve_item",
-    "mark_sold", "pause_item", "delete_item", "save_search",
-    "remove_saved_search",
+    "account_set_favorite", "message_send", "offer_create", "offer_respond",
+    "offer_counter", "my_listing_publish", "my_listing_edit", "my_listing_reserve",
+    "my_listing_mark_sold", "my_listing_pause", "my_listing_delete", "saved_search_create",
+    "saved_search_delete",
 }
 
 
@@ -42,7 +43,7 @@ def test_allow_writes_exposes_mutations(tmp_path):
     mcp_server._init(str(tmp_path), allow_writes=True)
     both = _tool_names(True)
     assert both == READ_TOOLS | WRITE_TOOLS
-    assert len(both) == 33
+    assert both
 
 
 def test_account_tool_requires_a_session(tmp_path, monkeypatch):
@@ -103,7 +104,7 @@ def test_mcp_publish_accepts_object_and_inline_string_file_inputs(tmp_path, monk
     mcp_server._init(str(tmp_path), allow_writes=True)
     monkeypatch.setattr(mcp_server, "download_photo", lambda _file, destination: destination.write_bytes(b"jpeg"))
     monkeypatch.setattr(mcp_server._c(), "publish", lambda **_kwargs: mcp_server.Response(200, {"id": "item-1"}, True, False))
-    result = asyncio.run(mcp_server.build_server(True).call_tool("publish_item", {
+    result = asyncio.run(mcp_server.build_server(True).call_tool("my_listing_publish", {
         "title": "T", "description": "D", "price": 10.0,
         "category_leaf_id": "10311", "condition": "good", "photo_files": [file_input],
     }))
@@ -162,11 +163,11 @@ def test_get_item_upstream_404_is_structured(tmp_path, monkeypatch):
 
 def test_publish_tool_schema_explains_files_and_optional_attributes():
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.build_server(True).list_tools())}
-    publish = tools["publish_item"]
+    publish = tools["my_listing_publish"]
     props = publish.input_schema["properties"]
     assert "download_url" in props["photo_files"]["description"]
     assert "category" in props["brand"]["description"]
-    assert "numeric ID" in tools["delete_item"].input_schema["properties"]["item_id"]["description"]
+    assert "numeric ID" in tools["my_listing_delete"].input_schema["properties"]["item_id"]["description"]
 
 
 def test_save_search_sends_the_web_filter_shape(tmp_path, monkeypatch):
@@ -212,3 +213,50 @@ def test_saved_search_read_tools_delegate(tmp_path, monkeypatch):
                         lambda *args: seen.append(args) or {"items": [], "has_more": False})
     assert mcp_server.saved_search_results("s1", "cursor", "result")["has_more"] is False
     assert seen == [("s1", "cursor", "result")]
+
+
+def test_search_distance_filters_before_limit(tmp_path, monkeypatch):
+    from wallapop_mcp.models import normalize_item
+
+    mcp_server._init(str(tmp_path), allow_writes=False)
+    items = [
+        normalize_item({"id": "far", "location": {"latitude": 40, "longitude": -4.4}}),
+        normalize_item({"id": "unknown", "location": {"latitude": 36.7}}),
+        normalize_item({"id": "near", "location": {"latitude": 36.8, "longitude": -4.4}}),
+    ]
+    monkeypatch.setattr(mcp_server._c(), "search", lambda *args, **kwargs: items)
+    result = mcp_server.search("test", latitude=36.7, longitude=-4.4,
+                               max_distance_km=20, limit=1)
+    assert [item["id"] for item in result] == ["near"]
+    assert result[0]["distance_km"] == pytest.approx(11.12, abs=0.01)
+    full = mcp_server.search("test", latitude=36.7, longitude=-4.4, detail=True)
+    assert full[1]["distance_km"] is None
+    assert full[2]["distance_km"] == result[0]["distance_km"]
+    assert all(item["distance_km"] is None for item in mcp_server.search("test"))
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"max_distance_km": 10},
+    {"latitude": 36.7},
+    {"latitude": 91, "longitude": 0},
+    {"latitude": 0, "longitude": 0, "max_distance_km": -1},
+    {"latitude": 0, "longitude": 0, "max_distance_km": float("inf")},
+])
+def test_search_rejects_invalid_radius_or_center(kwargs):
+    with pytest.raises(ValueError):
+        mcp_server.search("test", **kwargs)
+
+
+def test_saved_search_radius_is_forwarded(tmp_path, monkeypatch):
+    monkeypatch.setenv("WALLAPOP_ACCESS_TOKEN", "tok")
+    mcp_server._init(str(tmp_path), allow_writes=True)
+    seen = []
+    monkeypatch.setattr(mcp_server._c(), "save_search",
+                        lambda params: seen.append(params) or "s1")
+    monkeypatch.setattr(mcp_server._c(), "saved_search_exists",
+                        lambda params: seen.append(params) or "s1")
+    kwargs = dict(latitude=36.7, longitude=-4.4, max_distance_km=100)
+    assert mcp_server.save_search("test", **kwargs)["id"] == "s1"
+    assert mcp_server.check_saved_search("test", **kwargs)["id"] == "s1"
+    assert seen[0] == seen[1]
+    assert seen[0]["max_radius_kms"] == 100

@@ -27,14 +27,14 @@ async def main():
         else:
             raise AssertionError("Unauthenticated request accepted")
     expected = set(json.loads(sys.argv[3]))
-    assert len(expected) == 33
-    assert {"list_saved_searches", "saved_search_results", "monitor_saved_searches"} <= expected
+    assert expected, "No tools registered"
+    assert {"saved_search_list", "saved_search_results", "saved_search_scan"} <= expected
     start = time.monotonic()
     async with Client(StreamableHttpTransport(url, headers={"Authorization":"Bearer "+token})) as client:
         names = {tool.name for tool in await client.list_tools()}
         assert names == expected, (names - expected, expected - names)
         for _ in range(2):
-            result = await client.call_tool("session_status", {})
+            result = await client.call_tool("account_status", {})
             assert not result.is_error
             data = result.structured_content or json.loads(result.content[0].text)
             assert data["writes_enabled"] is True
@@ -43,7 +43,7 @@ async def main():
     for index in range(2):
         start = time.monotonic()
         async with Client(StreamableHttpTransport(url, headers={"Authorization": "Bearer " + token})) as client:
-            result = await client.call_tool("session_status", {})
+            result = await client.call_tool("account_status", {})
             assert not result.is_error
             data = result.structured_content or json.loads(result.content[0].text)
             assert data["writes_enabled"] is True
