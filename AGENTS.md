@@ -39,53 +39,45 @@ repo in `~/.config/wallapop-mcp/`). Create one with the CLI:
 **`--cookies-file`** or set **`WALLAPOP_ACCESS_TOKEN`** (+ optional
 `WALLAPOP_REFRESH_TOKEN`). The MCP server takes `--session <dir|file>` (default
 `~/.config/wallapop-mcp`, or `WALLAPOP_CONFIG_DIR`) or the same env var; writes need `--allow-writes`.
-Check state with no network: `wallapop session` / the `session_status` tool.
+Check state with no network: `wallapop session` / the `account_status` tool.
 
 ## Flow A — buy & negotiate
 
 1. **Search** — `wallapop search "nintendo switch" --city galicia --max-price 200 --order price_low_to_high`
-   (MCP: `search`; anchor precisely with `latitude`+`longitude`). `wallapop deals "<kw>"` ranks bargains vs the median.
-2. **Inspect** — `wallapop show <item-id|url|slug>` (`get_item`) and `wallapop show <seller-id>` (`get_seller`) before committing.
-3. **Offer** — `wallapop offer <item> --price 30` (MCP `send_offer`; `send_offer` does not buy or pay).
-4. **Negotiate** — watch with `wallapop replies --conversation <id>` (`get_conversation`) and `wallapop offer status [<conv>]` (`get_offer_status`); respond with `wallapop offer accept|decline|counter <offer_id> [--price 34]` (`respond_offer` / `counter_offer`).
+   (MCP: `item_search`; anchor precisely with `latitude`+`longitude`). `wallapop deals "<kw>"` ranks bargains vs the median.
+2. **Inspect** — `wallapop show <item-id|url|slug>` (`item_get`) and `wallapop show <seller-id>` (`seller_get`) before committing.
+3. **Offer** — `wallapop offer <item> --price 30` (MCP `offer_create`; `send_offer` does not buy or pay).
+4. **Negotiate** — watch with `wallapop replies --conversation <id>` (`message_get_conversation`) and `wallapop offer status [<conv>]` (`offer_get_status`); respond with `wallapop offer accept|decline|counter <offer_id> [--price 34]` (`offer_respond` / `offer_counter`).
 5. **Close** — accept at the agreed price; Wallapop then drives checkout/shipping (no payment step here).
 
-Anchor your first offer below target and move up in small steps; `get_offer_status` shows the current amount in play.
+Anchor your first offer below target and move up in small steps; `offer_get_status` shows the current amount in play.
 
 ## Flow B — sell
 
 1. **Publish** — `wallapop publish <photos_dir> --summary "<title ≤50>" --price 42 --condition as_good_as_new [--brand Nulea --model M512]`.
-   Library/MCP let you set the category: `client.publish(photo_paths=[…], title=…, price=42, category_leaf_id="10311", condition="as_good_as_new", description=…)` / `publish_item`. **Use the right `category_leaf_id`** (mice `10311`, keyboards `10312`; find it from a comparable item's `taxonomy[-1].id`). `color` is optional — only pass it where the category has a color attribute.
-   In ChatGPT, pass attached images to `publish_item.photo_files`. ChatGPT's file parameter handling supplies an OpenAI file object with `download_url` and `file_id`; a bare `file_...` ID sent directly to this server has no download URL. Clients that expose file inputs as strings may pass a `data:image/jpeg;base64,...` (also PNG/WebP) value. `photo_paths` is for paths on the MCP server only. Do not use both. The server accepts at most 10 JPEG, PNG, or WebP photos (15 MB each), converts them to JPEG, and removes temporary files after the call. On success `item_id` is the internal identifier for edit/delete; `public_id` and `url` are available when the create response includes the public slug. Otherwise call `get_item(item_id)` to get the URL. On a partial result inspect the already-created listing before any retry.
+   Library/MCP let you set the category: `client.publish(photo_paths=[…], title=…, price=42, category_leaf_id="10311", condition="as_good_as_new", description=…)` / `my_listing_publish`. **Use the right `category_leaf_id`** (mice `10311`, keyboards `10312`; find it from a comparable item's `taxonomy[-1].id`). `color` is optional — only pass it where the category has a color attribute.
+   In ChatGPT, pass attached images to `publish_item.photo_files`. ChatGPT's file parameter handling supplies an OpenAI file object with `download_url` and `file_id`; a bare `file_...` ID sent directly to this server has no download URL. Clients that expose file inputs as strings may pass a `data:image/jpeg;base64,...` (also PNG/WebP) value. `photo_paths` is for paths on the MCP server only. Do not use both. The server accepts at most 10 JPEG, PNG, or WebP photos (15 MB each), converts them to JPEG, and removes temporary files after the call. On success `item_id` is the internal identifier for edit/delete; `public_id` and `url` are available when the create response includes the public slug. Otherwise call `item_get(item_id)` to get the URL. On a partial result inspect the already-created listing before any retry.
 2. **Edit** — `wallapop edit <item> --price 169 --title "…"` (`edit_item`). Lowering the price notifies users who favourited the item. Success is silent.
-3. **Reply to a buyer** (seller side) — reply **by conversation id**; messaging by `item_id` 403s on your own item: `wallapop message --conversation <id> --text "…"` (MCP `send_message` with `conversation_id`).
+3. **Reply to a buyer** (seller side) — reply **by conversation id**; messaging by `item_id` 403s on your own item: `wallapop message --conversation <id> --text "…"` (MCP `message_send` with `conversation_id`).
 4. **Handle offers** — `wallapop offer status`, then `wallapop offer accept <offer_id>` / `decline` / `counter --price 34`. Accept commits the sale (buyer then pays).
-5. **Lifecycle** — `wallapop reserve|sold|delete <item>` (`reserve_item` / `mark_sold` / `delete_item`). Use the 12-character internal `item_id` from publish/search/get_item, or the complete public URL. The trailing numeric ID alone cannot be resolved reliably. A public listing URL is the slug (`.../item/<slug>-<numericid>`), not the bare internal id (which 404s in a browser).
+5. **Lifecycle** — `wallapop reserve|sold|delete <item>` (`my_listing_reserve` / `my_listing_mark_sold` / `my_listing_delete`). Use the 12-character internal `item_id` from publish/search/get_item, or the complete public URL. The trailing numeric ID alone cannot be resolved reliably. A public listing URL is the slug (`.../item/<slug>-<numericid>`), not the bare internal id (which 404s in a browser).
 
 ## MCP tool reference
 
 38 tools. The 13 writes appear only with `--allow-writes`.
 
-**Reads:** `session_status`, `search`, `suggest`, `get_item`, `get_seller`,
-`seller_items`, `list_categories`, `list_inbox`, `get_conversation`,
-`unread_count`, `list_purchases` (`tab`), `list_sales` (`tab`),
-`get_offer_constraints`, `get_offer_status`, `list_favorites`,
-`list_saved_searches`, `saved_search_results`, `saved_search_hits`, `check_saved_search`, `monitor_saved_searches`, `list_snapshots`, `get_snapshot`,
-`compare_snapshots`, `list_checkpoints`, `set_checkpoint`.
+**Reads:** `account_status`, `item_search`, `item_get`, `seller_get`, `category_list`, `message_list_conversations`, `message_get_conversation`, `message_unread_count`, `account_list_purchases`, `account_list_sales`, `offer_get_constraints`, `offer_get_status`, `seller_list_items`, `item_suggest`, `account_list_favorites`, `saved_search_list`, `saved_search_results`, `saved_search_hits`, `saved_search_check`, `saved_search_scan`, `saved_search_list_snapshots`, `saved_search_get_snapshot`, `saved_search_compare_snapshots`, `saved_search_list_checkpoints`, `saved_search_set_checkpoint`.
 
-**Writes:** `set_favorite`, `send_message` (`item_id` **or** `conversation_id`),
-`send_offer`, `respond_offer`, `counter_offer`, `publish_item`, `edit_item`,
-`reserve_item`, `mark_sold`, `pause_item`, `delete_item`, `save_search`,
-`remove_saved_search`.
+**Writes:** `account_set_favorite`, `message_send`, `offer_create`, `offer_respond`, `offer_counter`, `my_listing_publish`, `my_listing_edit`, `my_listing_reserve`, `my_listing_mark_sold`, `my_listing_pause`, `my_listing_delete`, `saved_search_create`, `saved_search_delete`.
 
-**Sniping / alerts:** `save_search` stores a search (same filters as `search`)
+**Sniping / alerts:** `saved_search_create` stores a search (same filters as `search`)
 so Wallapop notifies new matches; `saved_search_hits` returns the unseen-match
-counter, `check_saved_search` finds the id of an existing one and
-`remove_saved_search` deletes it. CLI: `wallapop alert save|check|hits|remove`.
+counter, `saved_search_check` finds the id of an existing one and
+`saved_search_delete` deletes it. CLI: `wallapop alert save|check|hits|remove`.
 
-For recurring monitoring call `monitor_saved_searches(run_id, search_ids?, max_pages_per_search=20)` to capture a complete immutable snapshot. Reuse run_id for retries. Scanning never advances checkpoints. Use `list_checkpoints` to resolve your named pointer; if missing, read the whole snapshot with `get_snapshot` or explicitly establish an initial checkpoint according to your policy. Otherwise compare the pointer to the new snapshot using `compare_snapshots`. Consume all pages before calling `set_checkpoint(name, snapshot_id)` after successful processing and delivery. Serialize runs sharing one checkpoint; separate consumers use separate names. Rewind explicitly or compare any historical pair with the same selection. A changed set of saved searches or filters is flagged; not_observed does not mean sold. Conflicting or unknown prices are not evidence of price drops. Account-scoped SQLite history is retained without automatic pruning. Old baseline tables are untouched but cannot reconstruct complete snapshots; the first new capture starts snapshot history. This changes the monitoring response contract; migrate consumers before deployment.
+For recurring monitoring call `saved_search_scan(run_id, search_ids?, max_pages_per_search=20)` to capture a complete immutable snapshot. Reuse run_id for retries. Scanning never advances checkpoints. Use `saved_search_list_checkpoints` to resolve your named pointer; if missing, read the whole snapshot with `saved_search_get_snapshot` or explicitly establish an initial checkpoint according to your policy. Otherwise compare the pointer to the new snapshot using `saved_search_compare_snapshots`. Consume all pages before calling `saved_search_set_checkpoint(name, snapshot_id)` after successful processing and delivery. Serialize runs sharing one checkpoint; separate consumers use separate names. Rewind explicitly or compare any historical pair with the same selection. A changed set of saved searches or filters is flagged; not_observed does not mean sold. Conflicting or unknown prices are not evidence of price drops. Account-scoped SQLite history is retained without automatic pruning. Old baseline tables are untouched but cannot reconstruct complete snapshots; the first new capture starts snapshot history. This changes the monitoring response contract; migrate consumers before deployment.
 
-`search` and `saved_search_results` share compact listing fields. `search(detail=true)` restores the previous full record. Missing public URLs are null rather than triggering hidden detail requests; use `get_item` for selected items. Saved search results accept `pages` (1–20).
+`search` and `saved_search_results` share compact listing fields. `search(detail=true)` restores the previous full record. Missing public URLs are null rather than triggering hidden detail requests; use `item_get` for selected items. Saved search results accept `pages` (1–20).
 
 Results are JSON. Writes may be partial or unknown — inspect the returned state
 before retrying; there is no checkout or payment.
@@ -102,9 +94,9 @@ before retrying; there is no checkout or payment.
   `GET /items/<id>` and maps the live shape (attributes under `type_attributes`,
   category under `taxonomy[-1].id`, price under `price.cash.amount`,
   `description` as `{"original": …}` — re-sent as a plain string).
-- **Seller replies.** `send_message`/`ensure_conversation` POST a buyer→seller
+- **Seller replies.** `message_send`/`ensure_conversation` POST a buyer→seller
   conversation and 403 on your own item; `reply_to_conversation` (used by
-  `send_message` + `conversation_id`) publishes straight to the existing channel.
+  `message_send` + `conversation_id`) publishes straight to the existing channel.
 - **No "offer to favouriters".** Only buyer→seller offers exist; the API exposes
   the favourite count, never who favourited. Lowering the price is the nudge.
 
