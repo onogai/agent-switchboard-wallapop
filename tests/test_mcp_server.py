@@ -213,3 +213,50 @@ def test_saved_search_read_tools_delegate(tmp_path, monkeypatch):
                         lambda *args: seen.append(args) or {"items": [], "has_more": False})
     assert mcp_server.saved_search_results("s1", "cursor", "result")["has_more"] is False
     assert seen == [("s1", "cursor", "result")]
+
+
+def test_search_distance_filters_before_limit(tmp_path, monkeypatch):
+    from wallapop_mcp.models import normalize_item
+
+    mcp_server._init(str(tmp_path), allow_writes=False)
+    items = [
+        normalize_item({"id": "far", "location": {"latitude": 40, "longitude": -4.4}}),
+        normalize_item({"id": "unknown", "location": {"latitude": 36.7}}),
+        normalize_item({"id": "near", "location": {"latitude": 36.8, "longitude": -4.4}}),
+    ]
+    monkeypatch.setattr(mcp_server._c(), "search", lambda *args, **kwargs: items)
+    result = mcp_server.search("test", latitude=36.7, longitude=-4.4,
+                               max_distance_km=20, limit=1)
+    assert [item["id"] for item in result] == ["near"]
+    assert result[0]["distance_km"] == pytest.approx(11.12, abs=0.01)
+    full = mcp_server.search("test", latitude=36.7, longitude=-4.4, detail=True)
+    assert full[1]["distance_km"] is None
+    assert full[2]["distance_km"] == result[0]["distance_km"]
+    assert all(item["distance_km"] is None for item in mcp_server.search("test"))
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"max_distance_km": 10},
+    {"latitude": 36.7},
+    {"latitude": 91, "longitude": 0},
+    {"latitude": 0, "longitude": 0, "max_distance_km": -1},
+    {"latitude": 0, "longitude": 0, "max_distance_km": float("inf")},
+])
+def test_search_rejects_invalid_radius_or_center(kwargs):
+    with pytest.raises(ValueError):
+        mcp_server.search("test", **kwargs)
+
+
+def test_saved_search_radius_is_forwarded(tmp_path, monkeypatch):
+    monkeypatch.setenv("WALLAPOP_ACCESS_TOKEN", "tok")
+    mcp_server._init(str(tmp_path), allow_writes=True)
+    seen = []
+    monkeypatch.setattr(mcp_server._c(), "save_search",
+                        lambda params: seen.append(params) or "s1")
+    monkeypatch.setattr(mcp_server._c(), "saved_search_exists",
+                        lambda params: seen.append(params) or "s1")
+    kwargs = dict(latitude=36.7, longitude=-4.4, max_distance_km=100)
+    assert mcp_server.save_search("test", **kwargs)["id"] == "s1"
+    assert mcp_server.check_saved_search("test", **kwargs)["id"] == "s1"
+    assert seen[0] == seen[1]
+    assert seen[0]["max_radius_kms"] == 100
