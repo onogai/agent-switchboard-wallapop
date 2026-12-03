@@ -32,7 +32,7 @@ from .diagnostics import diagnostic_message, safe_error_payload, safe_text
 from .http import ApiError, Response
 from .ids import resolve_internal_id
 from .models import compact_listing, offer_state_summary, parse_offer_events
-from .monitor import scan_saved_searches
+from . import monitor
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .session import build_client
 from .tokens import user_hash_of
@@ -328,13 +328,7 @@ def saved_search_results(search_id: str, next_page: Optional[str] = None,
         return _known_error(exc)
 
 
-def monitor_saved_searches(run_id: str, search_ids: Optional[list[str]] = None,
-                           max_pages_per_search: int = 20) -> dict:
-    """Scan saved searches, persist history, return only new IDs and price drops.
-    Use a stable unique run_id (e.g. task instance ID); retries replay the same
-    successful result. First complete scan per search establishes a silent baseline.
-    Incomplete scans do not advance history. No changes to the Wallapop account.
-    """
+def _monitor_call(fn, *args, **kwargs) -> dict:
     _require_session()
     try:
         with _lock:
@@ -342,14 +336,49 @@ def monitor_saved_searches(run_id: str, search_ids: Optional[list[str]] = None,
             if not account:
                 raise ValueError("monitoring requires a session with a stable Wallapop account ID")
             account_key = hashlib.sha256(account.encode()).hexdigest()[:32]
-            return _jsonable(scan_saved_searches(
-                _c(), Path(_cfg.CONFIG_DIR) / f"monitor-{account_key}.sqlite3", run_id,
-                search_ids=search_ids, max_pages_per_search=max_pages_per_search,
-            ))
+            path = Path(_cfg.CONFIG_DIR) / f"monitor-{account_key}.sqlite3"
+            return _jsonable(fn(path, *args, **kwargs))
     except (ApiError, ValueError) as exc:
         return _known_error(exc)
     except sqlite3.Error:
-        return _known_error(ValueError("local monitoring state unavailable; retry with the same run_id"))
+        return _known_error(ValueError("local monitoring state unavailable"))
+
+
+def monitor_saved_searches(run_id: str, search_ids: Optional[list[str]] = None,
+                           max_pages_per_search: int = 20) -> dict:
+    """Capture an immutable snapshot. Retry with the same run_id to reuse it.
+    No checkpoint is read or advanced; incomplete scans are not stored.
+    """
+    return _monitor_call(lambda path: monitor.scan_saved_searches(
+        _c(), path, run_id, search_ids=search_ids, max_pages_per_search=max_pages_per_search))
+
+
+def list_snapshots(offset: int = 0, limit: int = 50) -> dict:
+    """List saved-search snapshots, newest first, with pagination."""
+    return _monitor_call(monitor.list_snapshots, offset, limit)
+
+
+def get_snapshot(snapshot_id: str, offset: int = 0, limit: int = 200) -> dict:
+    """Read immutable listings from a snapshot without contacting Wallapop."""
+    return _monitor_call(monitor.get_snapshot, snapshot_id, offset, limit)
+
+
+def compare_snapshots(from_snapshot_id: str, to_snapshot_id: str,
+                      offset: int = 0, limit: int = 200) -> dict:
+    """Compare explicit snapshots with the same selection; not_observed does not mean sold."""
+    return _monitor_call(monitor.compare_snapshots, from_snapshot_id, to_snapshot_id, offset, limit)
+
+
+def list_checkpoints() -> dict:
+    """List independent named consumer pointers to snapshots."""
+    return _monitor_call(monitor.list_checkpoints)
+
+
+def set_checkpoint(name: str, snapshot_id: str) -> dict:
+    """Explicitly create or move a local checkpoint, including backwards.
+    Call after successful processing; does not change the Wallapop account.
+    """
+    return _monitor_call(monitor.set_checkpoint, name, snapshot_id)
 
 
 def check_saved_search(
@@ -622,6 +651,7 @@ _READ_TOOLS = [
     get_offer_constraints, get_offer_status, seller_items, suggest,
     list_favorites, list_saved_searches, saved_search_results,
     saved_search_hits, check_saved_search, monitor_saved_searches,
+    list_snapshots, get_snapshot, compare_snapshots, list_checkpoints, set_checkpoint,
 ]
 _WRITE_TOOLS = [
     set_favorite, send_message, send_offer, respond_offer, counter_offer,
