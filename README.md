@@ -134,6 +134,8 @@ favorites, purchases/sales, saved searches and every write need a session.
 36 tools, grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
 a web slug or a full URL.
 
+Search distance: `item_search` returns `distance_km` (straight-line distance from explicit search coordinates, or null). `max_distance_km` requires both latitude and longitude and filters fetched pages before the result limit; it does not search beyond those pages. `saved_search_create` and `saved_search_check` map the radius to Wallapop's `max_radius_kms`. Live `saved_search_results` returns distance relative to the stored search center when available. Snapshots combining searches do not expose a single distance because their centers may differ.
+
 #### Read and local monitoring (23)
 
 | Tool | Required args | What it does |
