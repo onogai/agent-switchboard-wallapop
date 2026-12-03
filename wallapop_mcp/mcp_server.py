@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
+import math
 import sqlite3
 import json
 import os
@@ -31,7 +32,7 @@ from .client import Wallapop
 from .diagnostics import diagnostic_message, safe_error_payload, safe_text
 from .http import ApiError, Response
 from .ids import resolve_internal_id
-from .models import compact_listing, offer_state_summary, parse_offer_events
+from .models import compact_listing, coordinate_pair, listing_distance_km, offer_state_summary, parse_offer_events
 from . import monitor
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .session import build_client
@@ -133,6 +134,20 @@ def _item_ref(item_id: str) -> str:
     return resolve_internal_id(item_id)
 
 
+def _search_center(latitude: Optional[float], longitude: Optional[float],
+                   max_distance_km: Optional[float]) -> Optional[tuple[float, float]]:
+    if max_distance_km is not None and (not math.isfinite(max_distance_km) or max_distance_km <= 0):
+        raise ValueError("max_distance_km must be finite and positive")
+    if latitude is None and longitude is None:
+        if max_distance_km is not None:
+            raise ValueError("max_distance_km requires latitude and longitude")
+        return None
+    center = coordinate_pair(latitude, longitude)
+    if center is None:
+        raise ValueError("latitude and longitude must be provided together and be valid coordinates")
+    return center
+
+
 def _saved_search_params(
     keywords: str,
     order_by: Optional[str],
@@ -144,10 +159,10 @@ def _saved_search_params(
     shippable: Optional[bool],
     latitude: Optional[float],
     longitude: Optional[float],
+    max_distance_km: Optional[float] = None,
 ) -> dict:
     """Filters a saved search is stored with (same shape the web posts)."""
-    if (latitude is None) != (longitude is None):
-        raise ValueError("latitude and longitude must be provided together")
+    _search_center(latitude, longitude, max_distance_km)
     params: dict[str, Any] = {
         "keywords": keywords,
         "source": "search_box",
@@ -169,6 +184,8 @@ def _saved_search_params(
     if latitude is not None:
         params["latitude"] = latitude
         params["longitude"] = longitude
+    if max_distance_km is not None:
+        params["max_radius_kms"] = max_distance_km
     return params
 
 
@@ -194,11 +211,13 @@ def search(
     shippable: Optional[bool] = None,
     latitude: Annotated[Optional[float], Field(description="Search center latitude; supply with longitude.")] = None,
     longitude: Annotated[Optional[float], Field(description="Search center longitude; supply with latitude.")] = None,
+    max_distance_km: Annotated[Optional[float], Field(description="Maximum straight-line distance in km; requires both coordinates.", gt=0)] = None,
     pages: int = 1,
     limit: int = 20,
     detail: Annotated[bool, Field(description="Return full listing records instead of compact results.")] = False,
 ) -> list:
     """Search marketplace listings by keywords and optional filters."""
+    center = _search_center(latitude, longitude, max_distance_km)
     lim = max(1, min(limit, 50))
     with _lock:
         items = _c().search(
@@ -214,7 +233,17 @@ def search(
             max_price=max_price,
             ship_only=shippable,
         )
-    return _jsonable([i.to_dict() if detail else compact_listing(i) for i in items[:lim]])
+    results = []
+    for item in items:
+        distance = listing_distance_km(item, center)
+        if max_distance_km is not None and (distance is None or distance > max_distance_km):
+            continue
+        result = item.to_dict() if detail else compact_listing(item)
+        result["distance_km"] = round(distance, 2) if distance is not None else None
+        results.append(result)
+        if len(results) >= lim:
+            break
+    return _jsonable(results)
 
 
 def get_item(item_id: ItemRef) -> dict:
@@ -384,13 +413,14 @@ def check_saved_search(
     shippable: Optional[bool] = None,
     latitude: Annotated[Optional[float], Field(description="Search center latitude; supply with longitude.")] = None,
     longitude: Annotated[Optional[float], Field(description="Search center longitude; supply with latitude.")] = None,
+    max_distance_km: Annotated[Optional[float], Field(description="Maximum straight-line distance in km; requires both coordinates.", gt=0)] = None,
 ) -> dict:
     """Check whether a saved search matches the supplied filters."""
     _require_session()
     with _lock:
         params = _saved_search_params(
             keywords, order_by, category_id, subcategory_ids, condition,
-            min_price, max_price, shippable, latitude, longitude,
+            min_price, max_price, shippable, latitude, longitude, max_distance_km,
         )
         search_id = _c().saved_search_exists(params)
     return {"saved": search_id is not None, "id": search_id}
@@ -608,13 +638,14 @@ def save_search(
     shippable: Optional[bool] = None,
     latitude: Annotated[Optional[float], Field(description="Search center latitude; supply with longitude.")] = None,
     longitude: Annotated[Optional[float], Field(description="Search center longitude; supply with latitude.")] = None,
+    max_distance_km: Annotated[Optional[float], Field(description="Maximum straight-line distance in km; requires both coordinates.", gt=0)] = None,
 ) -> dict:
     """Create a saved search with Wallapop alerts."""
     _require_session()
     with _lock:
         params = _saved_search_params(
             keywords, order_by, category_id, subcategory_ids, condition,
-            min_price, max_price, shippable, latitude, longitude,
+            min_price, max_price, shippable, latitude, longitude, max_distance_km,
         )
         return {"ok": True, "id": _c().save_search(params)}
 
