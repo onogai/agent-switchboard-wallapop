@@ -163,11 +163,11 @@ def test_get_item_upstream_404_is_structured(tmp_path, monkeypatch):
 
 def test_publish_tool_schema_explains_files_and_optional_attributes():
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.build_server(True).list_tools())}
-    publish = tools["publish_item"]
+    publish = tools["my_listing_publish"]
     props = publish.input_schema["properties"]
     assert "download_url" in props["photo_files"]["description"]
     assert "category" in props["brand"]["description"]
-    assert "numeric ID" in tools["delete_item"].input_schema["properties"]["item_id"]["description"]
+    assert "numeric ID" in tools["my_listing_delete"].input_schema["properties"]["item_id"]["description"]
 
 
 def test_save_search_sends_the_web_filter_shape(tmp_path, monkeypatch):
