@@ -11,19 +11,19 @@ import wallapop_mcp.mcp_server as mcp_server
 from wallapop_mcp.photo_inputs import OpenAIFile
 
 READ_TOOLS = {
-    "session_status", "search", "get_item", "get_seller", "list_categories",
-    "list_inbox", "get_conversation", "unread_count", "list_purchases",
-    "list_sales", "get_offer_constraints", "get_offer_status",
-    "seller_items", "suggest", "list_favorites", "list_saved_searches",
+    "account_status", "item_search", "item_get", "seller_get", "category_list",
+    "message_list_conversations", "message_get_conversation", "message_unread_count", "account_list_purchases",
+    "account_list_sales", "offer_get_constraints", "offer_get_status",
+    "seller_list_items", "item_suggest", "account_list_favorites", "saved_search_list",
     "saved_search_results", "saved_search_hits",
-    "check_saved_search", "monitor_saved_searches",
-    "list_snapshots", "get_snapshot", "compare_snapshots", "list_checkpoints", "set_checkpoint",
+    "saved_search_check", "saved_search_scan",
+    "saved_search_list_snapshots", "saved_search_get_snapshot", "saved_search_compare_snapshots", "saved_search_list_checkpoints", "saved_search_set_checkpoint",
 }
 WRITE_TOOLS = {
-    "set_favorite", "send_message", "send_offer", "respond_offer",
-    "counter_offer", "publish_item", "edit_item", "reserve_item",
-    "mark_sold", "pause_item", "delete_item", "save_search",
-    "remove_saved_search",
+    "account_set_favorite", "message_send", "offer_create", "offer_respond",
+    "offer_counter", "my_listing_publish", "my_listing_edit", "my_listing_reserve",
+    "my_listing_mark_sold", "my_listing_pause", "my_listing_delete", "saved_search_create",
+    "saved_search_delete",
 }
 
 
@@ -104,7 +104,7 @@ def test_mcp_publish_accepts_object_and_inline_string_file_inputs(tmp_path, monk
     mcp_server._init(str(tmp_path), allow_writes=True)
     monkeypatch.setattr(mcp_server, "download_photo", lambda _file, destination: destination.write_bytes(b"jpeg"))
     monkeypatch.setattr(mcp_server._c(), "publish", lambda **_kwargs: mcp_server.Response(200, {"id": "item-1"}, True, False))
-    result = asyncio.run(mcp_server.build_server(True).call_tool("publish_item", {
+    result = asyncio.run(mcp_server.build_server(True).call_tool("my_listing_publish", {
         "title": "T", "description": "D", "price": 10.0,
         "category_leaf_id": "10311", "condition": "good", "photo_files": [file_input],
     }))
