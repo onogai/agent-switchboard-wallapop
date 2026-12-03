@@ -126,15 +126,15 @@ OpenCode (`~/.config/opencode/opencode.json`):
 | `--session <dir\|file>` | Session file or config directory (default `~/.config/wallapop-mcp`) |
 | `WALLAPOP_ACCESS_TOKEN` / `WALLAPOP_REFRESH_TOKEN` | Use these tokens instead of a session file |
 
-Reads (search, suggestions, item details, sellers, categories) work **without an account**. Inbox, offers,
+Reads (search, item details, sellers, categories) work **without an account**. Inbox, offers,
 favorites, purchases/sales, saved searches and every write need a session.
 
 ## MCP tools
 
-38 tools, grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
+36 tools, grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
 a web slug or a full URL.
 
-#### Read and local monitoring (25)
+#### Read and local monitoring (23)
 
 | Tool | Required args | What it does |
 |---|---|---|
@@ -151,7 +151,6 @@ a web slug or a full URL.
 | `offer_get_constraints` | `item_id` | Read offer limits for a listing |
 | `offer_get_status` | `conversation_id` | Read offer events from a conversation |
 | `seller_list_items` | `user_id` | List a seller's published listings (their profile grid) |
-| `item_suggest` | `keyword` | Autocomplete suggestions for a search keyword, as the web search box shows them |
 | `account_list_favorites` | — | List the listings the signed-in account has favorited |
 | `saved_search_list` | — | List saved search IDs, names and filters |
 | `saved_search_results` | `search_id` | Compact listing pages; optional `pages` (1–20) |
@@ -161,7 +160,6 @@ a web slug or a full URL.
 | `saved_search_compare_snapshots` | `from_snapshot_id`, `to_snapshot_id` | Compare two observations |
 | `saved_search_list_checkpoints` | — | List named consumer pointers |
 | `saved_search_set_checkpoint` | `name`, `snapshot_id` | Explicitly move a local pointer |
-| `saved_search_hits` | — | Total new listings across the account's saved searches (the web's badge counter) |
 | `saved_search_check` | `keywords` | Check whether a search with exactly these filters is saved; returns its id or null |
 
 #### Write (13)
