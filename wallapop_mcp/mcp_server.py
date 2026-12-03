@@ -196,7 +196,6 @@ def search(
     longitude: Annotated[Optional[float], Field(description="Search center longitude; supply with latitude.")] = None,
     pages: int = 1,
     limit: int = 20,
-    fresh: bool = False,
     detail: Annotated[bool, Field(description="Return full listing records instead of compact results.")] = False,
 ) -> list:
     """Search marketplace listings by keywords and optional filters."""
@@ -218,7 +217,7 @@ def search(
     return _jsonable([i.to_dict() if detail else compact_listing(i) for i in items[:lim]])
 
 
-def get_item(item_id: ItemRef, fresh: bool = False) -> dict:
+def get_item(item_id: ItemRef) -> dict:
     """Get listing details."""
     try:
         ref = _item_ref(item_id)
@@ -228,7 +227,7 @@ def get_item(item_id: ItemRef, fresh: bool = False) -> dict:
         return _known_error(exc)
 
 
-def get_seller(user_id: str, include_reviews: bool = False, fresh: bool = False) -> dict:
+def get_seller(user_id: str, include_reviews: bool = False) -> dict:
     """Get seller profile, ratings and optional reviews."""
     with _lock:
         out: dict[str, Any] = {"profile": _c().seller(user_id), "stats": _c().seller_stats(user_id)}
@@ -237,41 +236,41 @@ def get_seller(user_id: str, include_reviews: bool = False, fresh: bool = False)
     return _jsonable(out)
 
 
-def list_categories(fresh: bool = False) -> list:
+def list_categories() -> list:
     """List the category tree for publishing and search filters."""
     with _lock:
         return _jsonable(_c().categories())
 
 
-def list_inbox(page_size: Optional[int] = None, max_messages: Optional[int] = None, fresh: bool = False) -> dict:
+def list_inbox() -> dict:
     """List account conversations."""
     _require_session()
     with _lock:
         return _resp(_c().inbox())
 
 
-def get_conversation(conversation_id: str, fresh: bool = False) -> dict:
+def get_conversation(conversation_id: str) -> dict:
     """Get a conversation and its messages."""
     _require_session()
     with _lock:
         return _resp(_c().conversation_thread(conversation_id))
 
 
-def unread_count(fresh: bool = False) -> dict:
+def unread_count() -> dict:
     """Count unread messages."""
     _require_session()
     with _lock:
         return _resp(_c().unread_count())
 
 
-def list_purchases(tab: Tab = "ongoing", fresh: bool = False) -> dict:
+def list_purchases(tab: Tab = "ongoing") -> dict:
     """List purchases."""
     _require_session()
     with _lock:
         return _resp(_c().purchases(tab))
 
 
-def list_sales(tab: Tab = "ongoing", fresh: bool = False) -> dict:
+def list_sales(tab: Tab = "ongoing") -> dict:
     """List sales."""
     _require_session()
     with _lock:
@@ -397,14 +396,14 @@ def check_saved_search(
     return {"saved": search_id is not None, "id": search_id}
 
 
-def get_offer_constraints(item_id: str, fresh: bool = False) -> dict:
+def get_offer_constraints(item_id: ItemRef) -> dict:
     """Get allowed offer amounts for a listing."""
     _require_session()
     with _lock:
         return _resp(_c().make_offer_info(_item_ref(item_id)))
 
 
-def get_offer_status(conversation_id: str, fresh: bool = False) -> dict:
+def get_offer_status(conversation_id: str) -> dict:
     """Get offer events and inferred state from a conversation."""
     _require_session()
     with _lock:
@@ -426,7 +425,7 @@ def get_offer_status(conversation_id: str, fresh: bool = False) -> dict:
 
 # --- write tools (only registered with --allow-writes) ---------------------
 
-def set_favorite(item_id: str, favorited: bool) -> dict:
+def set_favorite(item_id: ItemRef, favorited: bool) -> dict:
     """Add or remove a favorite listing."""
     _require_session()
     with _lock:
@@ -435,7 +434,7 @@ def set_favorite(item_id: str, favorited: bool) -> dict:
 
 def send_message(
     message: str,
-    item_id: Annotated[Optional[str], Field(description="Listing ID or URL to contact its seller; omit when replying.")] = None,
+    item_id: Annotated[Optional[ItemRef], Field(description="Internal listing ID or complete public URL to contact its seller; omit when replying.")] = None,
     conversation_id: Annotated[Optional[str], Field(description="Existing conversation ID to reply to; takes precedence over item_id.")] = None,
 ) -> dict:
     """Send a message to a seller or reply to a conversation."""
@@ -449,7 +448,7 @@ def send_message(
         return _resp(_c().send_message(_item_ref(item_id), message))
 
 
-def send_offer(item_id: str, amount: float, message: Optional[str] = None) -> dict:
+def send_offer(item_id: ItemRef, amount: float, message: Optional[str] = None) -> dict:
     """Create a purchase offer."""
     _require_session()
     with _lock:
