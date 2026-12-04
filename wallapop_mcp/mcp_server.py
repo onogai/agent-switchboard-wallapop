@@ -732,11 +732,27 @@ def build_server(allow_writes: bool):
             "No checkout or payment."
         ),
     )
+    from mcp.types import ToolAnnotations
+
+    local_reads = {"account_status", "saved_search_list_snapshots", "saved_search_get_snapshot",
+                   "saved_search_compare_snapshots", "saved_search_list_checkpoints"}
     for name, fn in _READ_TOOLS.items():
-        mcp.tool(name=name)(fn)
+        # Monitoring has local state even when marketplace mutations are disabled.
+        if name == "saved_search_scan":
+            hints = ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                    idempotentHint=True, openWorldHint=True)
+        elif name == "saved_search_set_checkpoint":
+            hints = ToolAnnotations(readOnlyHint=False, destructiveHint=True,
+                                    idempotentHint=True, openWorldHint=False)
+        else:
+            hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                                    idempotentHint=True, openWorldHint=name not in local_reads)
+        mcp.tool(name=name, annotations=hints)(fn)
     if allow_writes:
         for name, fn in _WRITE_TOOLS.items():
-            mcp.tool(name=name)(fn)
+            mcp.tool(name=name, annotations=ToolAnnotations(
+                readOnlyHint=False, destructiveHint=True,
+                idempotentHint=False, openWorldHint=True))(fn)
     return mcp
 
 

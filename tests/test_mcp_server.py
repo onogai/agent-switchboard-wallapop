@@ -46,6 +46,20 @@ def test_allow_writes_exposes_mutations(tmp_path):
     assert both
 
 
+def test_mcp_annotations_distinguish_reads_marketplace_writes_and_monitor_state():
+    tools = {tool.name: tool for tool in asyncio.run(mcp_server.build_server(True).list_tools())}
+    assert set(tools) == READ_TOOLS | WRITE_TOOLS
+    mutations = WRITE_TOOLS | {"saved_search_scan", "saved_search_set_checkpoint"}
+    for name, tool in tools.items():
+        hints = tool.annotations.model_dump(by_alias=True)
+        assert hints["readOnlyHint"] == (name not in mutations), name
+        if name not in mutations:
+            assert hints["destructiveHint"] is False, name
+    assert tools["saved_search_scan"].annotations.model_dump(by_alias=True)["destructiveHint"] is False
+    assert tools["saved_search_set_checkpoint"].annotations.model_dump(by_alias=True)["openWorldHint"] is False
+    assert tools["message_send"].annotations.model_dump(by_alias=True)["destructiveHint"] is True
+
+
 def test_account_tool_requires_a_session(tmp_path, monkeypatch):
     monkeypatch.delenv("WALLAPOP_ACCESS_TOKEN", raising=False)
     mcp_server._init(str(tmp_path), allow_writes=True)  # empty dir -> no token
