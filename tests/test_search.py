@@ -232,3 +232,24 @@ def test_cli_deal_consumers_still_exclude_reserved_and_sold(monkeypatch):
     ]))
     args = build_parser().parse_args(["deals", "laptop"])
     assert [item.id for item in fetch_items(client, args, "laptop")] == ["active"]
+
+
+@pytest.mark.parametrize("radius, upstream", [(200, 200), (200.0, 200), (200.1, 201), (0.2, 1)])
+def test_radius_integer_upstream_exact_local(monkeypatch, radius, upstream):
+    import math
+
+    def at_distance(id, km):
+        return listing(id, location={"latitude": math.degrees(km / 6371.0088),
+                                     "longitude": 0.0})
+
+    client, calls = client_with_pages(monkeypatch, page([
+        at_distance("inside", radius - 0.05),
+        at_distance("outside", radius + 0.05),
+    ], "next"), page([]))
+    result = client.search(latitude=0.0, longitude=0.0, max_distance_km=radius, pages=2)
+    assert len(calls) == 2
+    for _, _, params in calls:
+        assert type(params["distance_in_km"]) is int
+        assert params["distance_in_km"] == upstream
+    assert [row["id"] for row in result["items"]] == ["inside"]
+    assert result["diagnostics"]["outside_radius_removed"] == 1

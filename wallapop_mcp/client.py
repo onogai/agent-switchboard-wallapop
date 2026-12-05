@@ -428,7 +428,9 @@ class Wallapop:
             "condition": ",".join(dict.fromkeys(conditions)) if conditions else None,
             "min_sale_price": min_price, "max_sale_price": max_price,
             "is_shippable": "true" if ship_only else None,
-            "latitude": lat, "longitude": lon, "distance_in_km": max_distance_km,
+            "latitude": lat, "longitude": lon,
+            # Wallapop accepts only integer kilometers; keep the exact local radius.
+            "distance_in_km": math.ceil(max_distance_km) if max_distance_km is not None else None,
             "time_filter": time_filter,
         }
         params.update({key: value for key, value in optional.items() if value is not None})
