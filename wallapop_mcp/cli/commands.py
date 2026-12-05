@@ -80,29 +80,47 @@ def resolve_geo(args: argparse.Namespace) -> tuple[Optional[float], Optional[flo
     return DEFAULT_GEO
 
 
-def fetch_items(client: Wallapop, args: argparse.Namespace, keyword: str) -> list[Item]:
+def fetch_search(client: Wallapop, args: argparse.Namespace, keyword: str) -> dict:
     lat, lon = resolve_geo(args)
-    if lat is None and args.city is None and args.lat is None and not args.quiet:
-        eprint("note: no location given, searching all of Spain (--city or --lat/--lon to narrow)")
     order = ORDER_ALIASES.get(args.order, "most_relevance")
-    if order == "price_low_to_high" and not args.quiet:
-        eprint("note: Wallapop hides prices on 'price_asc' sort; results may show 0.00")
-    items = client.search(
+    return client.search(
         keyword,
         category_id=args.category,
-        subcategory_ids=int(args.subcat) if getattr(args, "subcat", None) else None,
-        order_by=order,
-        latitude=lat,
-        longitude=lon,
-        pages=args.pages,
-        delay=args.delay,
-        condition=getattr(args, "condition", None),
-        min_price=args.min_price,
-        max_price=args.max_price,
-        ship_only=getattr(args, "ship_only", None),
+        subcategory_ids=[int(value) for value in args.subcat.split(",")] if getattr(args, "subcat", None) else None,
+        order_by=order, latitude=lat, longitude=lon, pages=args.pages, delay=args.delay,
+        conditions=args.condition.split(",") if getattr(args, "condition", None) else None,
+        min_price=args.min_price, max_price=args.max_price,
+        ship_only=bool(getattr(args, "ship_only", False)),
+        max_distance_km=getattr(args, "max_distance_km", None),
+        time_filter=getattr(args, "time_filter", None),
+        next_cursor=getattr(args, "next_cursor", None),
+        detail_level="full",
     )
-    items = [it for it in items if not it.reserved and not it.sold]
+
+
+def _cli_items(result: dict) -> list[Item]:
+    """Adapt normalized search rows to existing table/deal helpers only."""
+    items = []
+    for row in result["items"]:
+        items.append(Item(
+            id=row["id"], title=row["title"] or "", price=row["price"] if row["price"] is not None else 0.0,
+            price_known=row["price"] is not None, currency=row["currency"] or "",
+            city=row["city"] or "", user_id=row["user_id"] or "", user_name=row["user_name"] or "",
+            url=row["url"] or "", shippable=row["shippable"], reserved=row["reserved"], sold=row["sold"],
+            category=str(row["category_id"]) if row["category_id"] is not None else "",
+            category_name=row["category_name"] or "", created_at=str(row["created_at"] or ""),
+            description=row["description"] or "", condition=row["condition"] or "", brand=row["brand"] or "",
+            latitude=row["latitude"] if row["latitude"] is not None else 0.0,
+            longitude=row["longitude"] if row["longitude"] is not None else 0.0,
+            coordinates_known=row["latitude"] is not None and row["longitude"] is not None,
+            images=row["images"] or [], top_profile=row["is_top_profile"],
+        ))
     return items
+
+
+def fetch_items(client: Wallapop, args: argparse.Namespace, keyword: str) -> list[Item]:
+    items = _cli_items(fetch_search(client, args, keyword))
+    return [item for item in items if not item.reserved and not item.sold]
 
 
 def deliver(client: Wallapop, it: Item, offer_pct: Optional[float], message: Optional[str], dry_run: bool) -> None:
@@ -464,14 +482,17 @@ def cmd_seller(args: argparse.Namespace) -> int:
 def cmd_search(args: argparse.Namespace) -> int:
     client = Wallapop()
     keyword = " ".join(args.keyword)
-    items = fetch_items(client, args, keyword)
+    result = fetch_search(client, args, keyword)
     if args.json:
-        emit_json([it.to_dict() for it in items])
+        emit_json(result)
     elif args.csv:
-        emit_csv(items)
+        emit_csv(result["items"])
     else:
+        items = _cli_items(result)
         print(paint.bold(f"{len(items)} listings for {keyword!r}"))
         print_items(items)
+    if result["has_more"] and not args.json:
+        eprint(f"More results: --next-cursor {result['next_cursor']!r}")
     return 0
 
 
@@ -1085,7 +1106,7 @@ def _cmd_publish_api(args: argparse.Namespace, price: float) -> int:
 def saved_search_params(client: Wallapop, args: argparse.Namespace, keyword: str) -> dict:
     """Build the search filter params a saved search is stored with.
 
-    Mirrors what ``client.search`` sends to ``/search/components``, but as a
+    Preserves the native saved-search bootstrap filters as a
     plain dict (no API call) so it can be posted to
     ``/searchalerts/savedsearch``.
     """

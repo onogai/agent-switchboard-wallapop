@@ -62,7 +62,7 @@ def emit_csv(items: Iterable[Item | Deal]) -> None:
     writer = csv.DictWriter(sys.stdout, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
     for it in items:
-        writer.writerow(it.to_dict() if hasattr(it, "to_dict") else vars(it))
+        writer.writerow(it if isinstance(it, dict) else it.to_dict() if hasattr(it, "to_dict") else vars(it))
 
 
 def render_template(template: str, it: Item, amount: Optional[float] = None) -> str:
@@ -84,9 +84,10 @@ def print_items(items: list[Item]) -> None:
     title_w = max(20, width - 65)
     print(paint.bold(f"{'#':>3}  {'PRICE':>9}  {'CTY':<11}  {'ID':<12}  SHP  TITLE"))
     for idx, it in enumerate(items, 1):
-        ship = paint.green("yes") if it.shippable else paint.dim("no")
+        ship = paint.green("yes") if it.shippable else paint.dim("?" if it.shippable is None else "no")
+        price = f"{it.price:8.2f}" if it.price_known else "       ?"
         row = (
-            f"{idx:>3}  {paint.cyan(f'{it.price:8.2f}')}  {truncate(it.city, 11):<11}  "
+            f"{idx:>3}  {paint.cyan(price)}  {truncate(it.city, 11):<11}  "
             f"{paint.dim(it.id):<12}  {ship}  {truncate(it.title, title_w)}"
         )
         print(row)

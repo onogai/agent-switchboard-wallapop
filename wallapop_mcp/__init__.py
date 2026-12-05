@@ -37,9 +37,13 @@ from .models import (
 )
 from .client import InvalidPrice, Wallapop
 from .session import SessionError, build_client
+from .search import SearchResult, SearchDiagnostics, DetailLevel
 
 __all__ = [
     "Wallapop",
+    "SearchResult",
+    "SearchDiagnostics",
+    "DetailLevel",
     "Item",
     "Deal",
     "OfferEvent",

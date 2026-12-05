@@ -70,13 +70,13 @@ Anchor your first offer below target and move up in small steps; `offer_get_stat
 
 **Writes:** `account_set_favorite`, `message_send`, `offer_create`, `offer_respond`, `offer_counter`, `my_listing_publish`, `my_listing_edit`, `my_listing_reserve`, `my_listing_mark_sold`, `my_listing_pause`, `my_listing_delete`, `saved_search_create`, `saved_search_delete`.
 
-**Sniping / alerts:** `saved_search_create` stores a search (same filters as `item_search`)
+**Sniping / alerts:** `saved_search_create` stores a search (its existing saved-search filters (not the redesigned ordinary search contract))
 so Wallapop notifies new matches; `saved_search_check` finds the id of an existing one and
 `saved_search_delete` deletes it. CLI: `wallapop alert save|check|hits|remove`.
 
 For recurring monitoring call `saved_search_scan(run_id, search_ids?, max_pages_per_search=20)` to capture a complete immutable snapshot. Reuse run_id for retries. Scanning never advances checkpoints. Use `saved_search_list_checkpoints` to resolve your named pointer; if missing, read the whole snapshot with `saved_search_get_snapshot` or explicitly establish an initial checkpoint according to your policy. Otherwise compare the pointer to the new snapshot using `saved_search_compare_snapshots`. Consume all pages before calling `saved_search_set_checkpoint(name, snapshot_id)` after successful processing and delivery. Serialize runs sharing one checkpoint; separate consumers use separate names. Rewind explicitly or compare any historical pair with the same selection. A changed set of saved searches or filters is flagged; not_observed does not mean sold. Conflicting or unknown prices are not evidence of price drops. Account-scoped SQLite history is retained without automatic pruning. Old baseline tables are untouched but cannot reconstruct complete snapshots; the first new capture starts snapshot history. This changes the monitoring response contract; migrate consumers before deployment.
 
-`item_search` and `saved_search_results` share compact listing fields. `item_search(detail=true)` restores the previous full record. Missing public URLs are null rather than triggering hidden detail requests; use `item_get` for selected items. Saved search results accept `pages` (1–20).
+`item_search` returns an object containing `items`, count, pages_scanned, has_more, next_cursor and diagnostics. Use `detail_level` (minimal/standard/full) or `fields`. Continue with identical filters and the returned cursor. No implicit enrichment or item limit. See [Search contract](docs/SEARCH.md). Native saved_search_results retains its existing contract.
 
 Results are JSON. Writes may be partial or unknown — inspect the returned state
 before retrying; there is no checkout or payment.

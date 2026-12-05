@@ -1,0 +1,21 @@
+name: Search live acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - refactor/search-api
+permissions:
+  contents: read
+jobs:
+  public-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Bounded public API checks and projection measurement
+        run: python scripts/check_search_live.py
