@@ -229,36 +229,35 @@ def test_saved_search_read_tools_delegate(tmp_path, monkeypatch):
     assert seen == [("s1", "cursor", "result")]
 
 
-def test_search_distance_filters_before_limit(tmp_path, monkeypatch):
-    from wallapop_mcp.models import normalize_item
-
+def test_search_delegates_new_contract(tmp_path, monkeypatch):
     mcp_server._init(str(tmp_path), allow_writes=False)
-    items = [
-        normalize_item({"id": "far", "location": {"latitude": 40, "longitude": -4.4}}),
-        normalize_item({"id": "unknown", "location": {"latitude": 36.7}}),
-        normalize_item({"id": "near", "location": {"latitude": 36.8, "longitude": -4.4}}),
-    ]
-    monkeypatch.setattr(mcp_server._c(), "search", lambda *args, **kwargs: items)
-    result = mcp_server.search("test", latitude=36.7, longitude=-4.4,
-                               max_distance_km=20, limit=1)
-    assert [item["id"] for item in result] == ["near"]
-    assert result[0]["distance_km"] == pytest.approx(11.12, abs=0.01)
-    full = mcp_server.search("test", latitude=36.7, longitude=-4.4, detail=True)
-    assert full[1]["distance_km"] is None
-    assert full[2]["distance_km"] == result[0]["distance_km"]
-    assert all(item["distance_km"] is None for item in mcp_server.search("test"))
+    expected = {"ok": True, "items": [{"id": "near"}], "count": 1,
+                "pages_scanned": 1, "has_more": True, "next_cursor": "opaque",
+                "diagnostics": {"duplicates_removed": 0, "outside_radius_removed": 0,
+                                "unknown_location_removed": 0}}
+    def fake(*args, **kwargs):
+        assert args == ("test",)
+        assert kwargs["max_distance_km"] == 200
+        assert kwargs["subcategory_ids"] == [24116, 10310]
+        assert kwargs["conditions"] == ["good"]
+        assert kwargs["fields"] == ["id"]
+        assert kwargs["next_cursor"] == "start"
+        return expected
+    monkeypatch.setattr(mcp_server._c(), "search", fake)
+    assert mcp_server.search("test", latitude=36.7, longitude=-4.4,
+                             max_distance_km=200, subcategory_ids=[24116, 10310],
+                             conditions=["good"], next_cursor="start",
+                             fields=["id"]) == expected
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"max_distance_km": 10},
-    {"latitude": 36.7},
-    {"latitude": 91, "longitude": 0},
-    {"latitude": 0, "longitude": 0, "max_distance_km": -1},
-    {"latitude": 0, "longitude": 0, "max_distance_km": float("inf")},
-])
-def test_search_rejects_invalid_radius_or_center(kwargs):
-    with pytest.raises(ValueError):
-        mcp_server.search("test", **kwargs)
+def test_search_mcp_schema():
+    tool = next(t for t in asyncio.run(mcp_server.build_server(False).list_tools())
+                if t.name == "item_search")
+    schema = tool.inputSchema
+    assert not {"detail", "condition", "shippable", "limit"} & set(schema["properties"])
+    assert {"detail_level", "conditions", "ship_only", "next_cursor", "fields",
+            "pages", "time_filter", "subcategory_ids"} <= set(schema["properties"])
+    assert "keywords" not in schema.get("required", [])
 
 
 def test_saved_search_radius_is_forwarded(tmp_path, monkeypatch):

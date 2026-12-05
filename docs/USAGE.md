@@ -139,13 +139,16 @@ Common flags:
 | Flag | Description |
 | --- | --- |
 | `--category ID` | Filter by category (e.g. `24200` Tecnología y electrónica) |
-| `--subcat ID` | Filter by taxonomy leaf (e.g. `10088` consoles, `10092` accessories) |
+| `--subcat ID[,ID]` | Filter by nested category IDs under one root |
 | `--condition LIST` | Filter by condition (comma separated: `un_opened,in_box,new,as_good_as_new,good,fair,has_given_it_all`) |
 | `--min-price` / `--max-price` | Price range |
 | `--city NAME` | City/country/region preset (`madrid`, `barcelona`, `italia`, `portugal`, `galicia`, …). Without `--city`/`--lat` it searches all of Spain |
 | `--lat L` / `--lon L` | Exact coordinates (used together) |
 | `--order` | `relevance`, `newest`, `price_asc`, `price_desc`, `closest` |
-| `--pages N` | Result pages (default 1) |
+| `--pages N` | Upstream pages, including empty pages (1–100, default 1) |
+| `--next-cursor CURSOR` | Continue ordinary search with unchanged filters |
+| `--max-distance-km N` | Server and local radius for ordinary search |
+| `--time-filter today` | Native time filter for ordinary search |
 | `--delay S` | Pause between pages (1.5 s) |
 | `--ship-only` | Shippable items only |
 | `--json` / `--csv` | Structured output |

@@ -486,10 +486,12 @@ def cmd_search(args: argparse.Namespace) -> int:
     if args.json:
         emit_json(result)
     elif args.csv:
-        emit_csv(items)
+        emit_csv(result["items"])
     else:
         print(paint.bold(f"{len(items)} listings for {keyword!r}"))
         print_items(items)
+    if result["has_more"] and not args.json:
+        eprint(f"More results: --next-cursor {result['next_cursor']!r}")
     return 0
 
 
@@ -1103,7 +1105,7 @@ def _cmd_publish_api(args: argparse.Namespace, price: float) -> int:
 def saved_search_params(client: Wallapop, args: argparse.Namespace, keyword: str) -> dict:
     """Build the search filter params a saved search is stored with.
 
-    Mirrors what ``client.search`` sends to ``/search/components``, but as a
+    Preserves the native saved-search bootstrap filters as a
     plain dict (no API call) so it can be posted to
     ``/searchalerts/savedsearch``.
     """

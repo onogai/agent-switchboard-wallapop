@@ -23,13 +23,14 @@ client = Wallapop(
     web_cookies=ses if ses.get("__Secure-next-auth.session-token") else None,
 )
 
-# Search and read typed results (Spain by default)
-items = client.search("nintendo switch lite", pages=2, delay=1.0)
+# Search and read structured results (Spain by default)
+result = client.search("nintendo switch lite", pages=2, delay=1.0)
+items = result["items"]
 for it in items:
-    print(it.title, it.price, it.url, it.shippable)
+    print(it["title"], it["price"], it["url"], it["shippable"])
 
 # Make an offer
-resp = client.send_offer(items[0].id, 90.0, message="Hi, would you take 90?")
+resp = client.send_offer(items[0]["id"], 90.0, message="Hi, would you take 90?")
 print(resp.ok, resp.data)
 
 # Handle received offers (accept / decline / counter)
@@ -38,11 +39,11 @@ client.offer_response(offer_id, "decline")         # DECLINED
 client.counter_offer(offer_id, 75.0)               # PATCH offer-price 75.00
 
 # Chat (PubNub REST; idempotent: never re-sends the same text)
-client.send_message(items[0].id, "Hi! Does it come with the charger?")
+client.send_message(items[0]["id"], "Hi! Does it come with the charger?")
 
 # Favorite / unfavorite
-client.favorite(items[0].id)            # favorite (PUT .../favorite → 204)
-client.favorite(items[0].id, False)     # unfavorite
+client.favorite(items[0]["id"])            # favorite (PUT .../favorite → 204)
+client.favorite(items[0]["id"], False)     # unfavorite
 
 # Sniper: save a search and check for new matches (ids are UUIDs)
 search_id = client.save_search({"keywords": "nintendo switch", "max_sale_price": 300})
@@ -66,7 +67,7 @@ sales = client.selling("ongoing")       # GET /sdui/selling/ongoing
 ### Item images
 
 ```python
-it = client.item(items[0].id)      # it.images -> medium-size photo URLs
+it = client.item(items[0]["id"])      # it.images -> medium-size photo URLs
 print(it.images[0])                # https://cdn.wallapop.com/images/...?pictureSize=W640
 
 # Download them (standard library only)
@@ -124,7 +125,7 @@ Constructor: `Wallapop(token=None, refresh_token=None, email=None, persist_fn=No
 | `item_actions_allowed(item_id)` → `list[dict]` | `GET /items/{id}/actions-allowed` (`[{type, allowed, cause}]`) |
 | `suggest(keyword, limit=10)` → `list[dict]` | `GET /suggesters/nonlocated` (autocomplete: `[{text, highlight, subtitle}]`) |
 | `download_images(item, dest="images")` → `list[str]` | downloads `item.images` into `dest` and returns the saved paths |
-| `search(keywords, category_id?, subcategory_ids?, order_by?, latitude?, longitude?, pages?, delay?, condition?, min_price?, max_price?, ship_only?)` → `list[Item]` | `GET /search/components` + `/search/section` (or the `/general/search` fallback). Without `latitude`/`longitude` it defaults to Spain (40.0, -3.5); pass both to anchor elsewhere. With `subcategory_ids` and no `category_id`, the tree root is resolved (`category_for_subcategory`); a mid-level `category_id` is normalized to its top level. Skips empty pages that still carry `next_page` (e.g. `ship_only` + `price_asc`). |
+| `search(...)` → `SearchResult` | Direct `GET /search/section`, cursor pagination, validated filters and projections. See [Search contract](SEARCH.md). |
 | `category_for_subcategory(subcategory_id)` → `Optional[int]` | top-level root of the node in `/categories` (e.g. `10088` → `24200`) |
 | `top_level_category(category_id)` → `int` | the id itself if top-level; a mid-level node climbs to its root; unknown ids are returned unchanged |
 | `send_offer(item_id, amount, message?)` | `POST /api/v3/delivery/buyer/offers` (client-generated uuid offer_id) |

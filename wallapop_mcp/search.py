@@ -75,7 +75,10 @@ def positive_id(value: Any) -> bool:
 
 
 def finite_number(value: Any) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def validate_cursor(value: Any) -> str | None:
@@ -168,7 +171,10 @@ def _timestamp(value: Any) -> int | None:
 def _public_url(raw: dict) -> str | None:
     for value in (raw.get("share_url"), raw.get("shareUrl")):
         if isinstance(value, str):
-            parsed = urlsplit(value)
+            try:
+                parsed = urlsplit(value)
+            except ValueError:
+                continue
             if (parsed.scheme == "https" and parsed.netloc in ("es.wallapop.com", "wallapop.com", "www.wallapop.com")
                     and re.fullmatch(r"/item/[^/?#]+-\d+", parsed.path)):
                 return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"

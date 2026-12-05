@@ -113,22 +113,16 @@ Search bootstrap.
 - **`subcategory_ids` without `category_id` returns 400** on this endpoint.
   The client resolves the root automatically with
   `Wallapop().category_for_subcategory()` (e.g. `10088` → `24200`).
-- The response carries the `search_id` needed to paginate.
-- Code: `Wallapop.search()`.
+- The response carries a `search_id` used by the retained native saved-search flow. Ordinary search no longer bootstraps.
 
 ### GET `/api/v3/search/section`
 
-A results page (what the web renders after the bootstrap).
-
-- Params: the previous ones + `search_id`, `section_type=organic_search_results`,
-  `source=deep_link`; for page 2+ add `next_page` (the cursor the API returns
-  in its `next_page` field).
-- Response: `...items[]` with raw listings.
-- **Page 1 can be empty yet carry `next_page`** — it happens with
-  `is_shippable=true` + `price_low_to_high`: the API leaves the first page as a
-  placeholder (shippable items start on page 2). `_search_sections()` follows
-  the cursor even on empty pages and does not count them against `pages`.
-- Code: `Wallapop._search_sections()`.
+Ordinary search uses this endpoint directly without bootstrap or search_id.
+See [Search contract](SEARCH.md) and [validated REST experiments](change-requests/search-api-redesign.md).
+The observed ordinary response has data.items and meta.next_page. Previously captured
+data.section.items/data.next_page is explicitly supported. Empty and short pages
+consume the page budget and are not completion when a cursor exists.
+Native saved-search pagination remains unchanged.
 
 ### GET `/api/v3/categories?context=search`
 
@@ -201,7 +195,7 @@ the CLI's `--subcat` and any web URL's `subcategory_ids` point at the same tree.
 
 ### GET `/api/v3/general/search` (legacy)
 
-Older alternative used when `/search/components` returns no `search_id`.
+Historical endpoint; no longer used as an ordinary search fallback.
 
 - Params: `keywords`, `order_by`, `filters_source`, `source`, optional
   `category_ids` (plural), `subcategory_ids`, `condition`, `min_sale_price`,

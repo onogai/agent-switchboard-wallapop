@@ -268,6 +268,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     try:
         return args.func(args)
-    except ApiError as err:
+    except (ApiError, ValueError) as err:
         eprint(paint.red(f"error: {err}"))
         return 1

@@ -134,14 +134,14 @@ favorites, purchases/sales, saved searches and every write need a session.
 36 tools, grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
 a web slug or a full URL.
 
-Search distance: `item_search` returns `distance_km` (straight-line distance from explicit search coordinates, or null). `max_distance_km` requires both latitude and longitude and filters fetched pages before the result limit; it does not search beyond those pages. `saved_search_create` and `saved_search_check` map the radius to Wallapop's `max_radius_kms`. Live `saved_search_results` returns distance relative to the stored search center when available. Snapshots combining searches do not expose a single distance because their centers may differ.
+Ordinary `item_search` now returns a structured page result. Use `max_distance_km` with explicit coordinates for upstream and local radius checks; use `next_cursor` with unchanged filters to continue. See [Search contract and migration](docs/SEARCH.md). Native saved searches and snapshots retain their existing contract.
 
 #### Read and local monitoring (23)
 
 | Tool | Required args | What it does |
 |---|---|---|
 | `account_status` | — | Inspect local authentication status and whether writes are enabled |
-| `item_search` | `keywords` | Search listings with bounded pages and compact results |
+| `item_search` | none | Keyword/category search, explicit pages and cursor, selectable projections |
 | `item_get` | `item_id` | Get the details of one listing |
 | `seller_get` | `user_id` | Get a seller profile and aggregated ratings, optionally recent reviews |
 | `category_list` | — | Get the search category tree |
@@ -242,8 +242,8 @@ The complete guide with every flag is in [docs/USAGE.md](https://github.com/figu
 from wallapop_mcp import Wallapop, build_client, resolve_internal_id
 
 public = Wallapop()                                   # no account needed for reads
-for item in public.search("nintendo switch", pages=1):
-    print(item.price, item.title, item.url)
+for item in public.search("nintendo switch", pages=1)["items"]:
+    print(item["price"], item["title"], item["url"])
 
 client, _ = build_client()                            # signed-in client; SessionError if not logged in
 item_id = resolve_internal_id("https://es.wallapop.com/item/<slug>")

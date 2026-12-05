@@ -33,6 +33,7 @@ import errno
 import http.client
 import json
 import math
+import logging
 import os
 import random
 import socket
@@ -335,6 +336,9 @@ def _send(
     resp_headers: dict = {}
     for attempt in range(attempts):
         _pace()
+        if urllib.parse.urlsplit(url).path.endswith(('/search/section', '/categories')):
+            logging.getLogger(__name__).debug('search HTTP attempt %d/%d path=%s',
+                                              attempt + 1, attempts, urllib.parse.urlsplit(url).path)
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:

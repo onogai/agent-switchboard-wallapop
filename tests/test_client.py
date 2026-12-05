@@ -216,7 +216,7 @@ class FakeTransport:
             if current < self.empty_section_pages:
                 return 200, {
                     "data": {
-                        "next_page": "empty-cursor-page-next",
+                        "next_page": f"empty-cursor-{current+1}",
                         "section": {"type": "organic_search_results", "title": None, "items": []},
                     }
                 }, "application/json"
@@ -224,7 +224,7 @@ class FakeTransport:
             has_next = item_page < self.section_pages - 1
             return 200, {
                 "data": {
-                    "next_page": "cursor-page-2" if has_next else None,
+                    "next_page": f"cursor-page-{item_page+2}" if has_next else None,
                     "items": [RAW_ITEM],
                 }
             }, "application/json"
@@ -348,129 +348,109 @@ def test_seller_stats(fake):
     assert counters["reviews"] == 465
 
 
+def search_calls(fake):
+    return [c for c in fake.calls if c[1].endswith("/search/section")]
+
+
 def test_search_uses_default_geo_when_no_coords(fake):
+    result = Wallapop().search("gamecube")
+    assert result["count"] == 1
+    assert len(fake.calls) == 1
+    params = search_calls(fake)[0][2]
+    assert (params["latitude"], params["longitude"]) == (40.0, -3.5)
+    assert params["order_by"] == "most_relevance"
+    assert params["source"] == "deep_link"
+    assert params["filters_source"] == "search_box"
+    assert params["section_type"] == "organic_search_results"
+    assert "search_id" not in params
+    assert "is_shippable" not in params
+
+
+def test_search_sends_filter_params_and_caches_categories(fake):
     client = Wallapop()
-    client.search("gamecube", pages=1, delay=0)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    params = comps[2]
-    assert params["latitude"] == 40.0
-    assert params["longitude"] == -3.5
-
-
-def test_search_respects_provided_coords(fake):
-    client = Wallapop()
-    client.search("gamecube", pages=1, delay=0, latitude=41.5, longitude=2.1)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    params = comps[2]
-    assert params["latitude"] == 41.5
-    assert params["longitude"] == 2.1
-
-
-def test_search_sends_filter_params(fake):
-    client = Wallapop()
-    client.search(
-        "gamecube",
-        pages=1,
-        delay=0,
-        category_id=1,
-        subcategory_ids=2,
-        condition="new",
-        min_price=10.0,
-        max_price=100.0,
-        ship_only=True,
-    )
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    params = comps[2]
-    assert params["keywords"] == "gamecube"
-    assert params["category_id"] == 1
-    assert params["subcategory_ids"] == 2
-    assert params["condition"] == "new"
-    assert params["min_sale_price"] == 10.0
-    assert params["max_sale_price"] == 100.0
+    kwargs = dict(category_id=12800, subcategory_ids=[10165, 10328],
+                  conditions=["new", "good"], min_price=0, max_price=100,
+                  latitude=41.5, longitude=2.1, max_distance_km=200,
+                  ship_only=True, time_filter="today", order_by="newest")
+    client.search(**kwargs)
+    client.search(**kwargs)
+    assert len(fake.calls) == 3
+    assert len(search_calls(fake)) == 2
+    params = search_calls(fake)[0][2]
+    assert params["keywords"] == ""
+    assert params["category_id"] == 12800
+    assert params["subcategory_ids"] == "10165,10328"
+    assert params["condition"] == "new,good"
+    assert params["min_sale_price"] == 0
+    assert params["max_sale_price"] == 100
     assert params["is_shippable"] == "true"
+    assert params["time_filter"] == "today"
+    assert params["distance_in_km"] == 200
+    assert (params["latitude"], params["longitude"]) == (41.5, 2.1)
 
 
-def test_search_orders_by_relevance_by_default(fake):
-    client = Wallapop()
-    client.search("gamecube", pages=1, delay=0)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    assert comps[2]["order_by"] == "most_relevance"
-
-
-def test_search_paginates_with_next_page(fake):
+def test_search_paginates_and_deduplicates(fake):
     fake.section_pages = 3
-    client = Wallapop()
-    items = client.search("gamecube", pages=3, delay=0)
-    sections = [c for c in fake.calls if "/search/section" in c[1]]
-    assert len(sections) == 3
-    assert sections[1][2].get("next_page") == "cursor-page-2"
-    assert len(items) == 3
+    result = Wallapop().search("gamecube", pages=3)
+    assert len(search_calls(fake)) == 3
+    assert search_calls(fake)[1][2]["next_page"] == "cursor-page-2"
+    assert result["count"] == 1
+    assert result["pages_scanned"] == 3
+    assert result["diagnostics"]["duplicates_removed"] == 2
+    assert result["has_more"] is False
+    assert result["next_cursor"] is None
 
 
-def test_search_skips_empty_section_pages(fake):
-    fake.section_pages = 3
+def test_search_empty_page_consumes_budget_and_can_continue(fake):
     fake.empty_section_pages = 1
     client = Wallapop()
-    items = client.search("gamecube", pages=3, delay=0)
-    sections = [c for c in fake.calls if "/search/section" in c[1]]
-    assert len(sections) == 4
-    assert sections[0][2].get("next_page") is None
-    assert sections[1][2].get("next_page") == "empty-cursor-page-next"
-    assert len(items) == 3
+    first = client.search("gamecube", pages=1)
+    assert first["count"] == 0 and first["pages_scanned"] == 1
+    assert first["has_more"] and first["next_cursor"] == "empty-cursor-1"
+    result = client.search("gamecube", next_cursor=first["next_cursor"], fields=["id"])
+    assert result["items"] == [{"id": RAW_ITEM["id"]}]
+    assert not result["has_more"]
+    assert len(search_calls(fake)) == 2
 
 
-def test_search_loads_items_when_first_page_is_empty(fake):
-    fake.section_pages = 1
-    fake.empty_section_pages = 1
-    client = Wallapop()
-    items = client.search("gamecube", pages=1, delay=0)
-    sections = [c for c in fake.calls if "/search/section" in c[1]]
-    assert len(sections) == 2
-    assert len(items) == 1
+def test_search_short_page_preserves_continuation(fake):
+    fake.section_pages = 3
+    result = Wallapop().search("gamecube", pages=1)
+    assert result["count"] == 1 and result["pages_scanned"] == 1
+    assert result["has_more"] and result["next_cursor"] == "cursor-page-2"
 
 
 def test_search_resolves_category_from_subcategory_alone(fake):
     client = Wallapop()
-    client.search("gamecube", subcategory_ids=10328, pages=1, delay=0)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    assert comps[2]["category_id"] == 12800
-    assert comps[2]["subcategory_ids"] == 10328
+    client.search(subcategory_ids=[10328, 10165])
+    assert search_calls(fake)[0][2]["category_id"] == 12800
+    assert search_calls(fake)[0][2]["subcategory_ids"] == "10328,10165"
 
 
-def test_search_keeps_given_category_with_subcategory(fake):
-    client = Wallapop()
-    client.search("gamecube", category_id=12800, subcategory_ids=10328, pages=1, delay=0)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    assert comps[2]["category_id"] == 12800
-    assert comps[2]["subcategory_ids"] == 10328
+@pytest.mark.parametrize("kwargs", [
+    {"category_id": 10167}, {"category_id": 100, "subcategory_ids": [10328]},
+    {"subcategory_ids": [100]}, {"subcategory_ids": [999999]},
+])
+def test_search_rejects_incompatible_categories(fake, kwargs):
+    with pytest.raises(ValueError):
+        Wallapop().search(**kwargs)
+    assert not search_calls(fake)
 
 
-def test_search_promotes_midlevel_category_to_root(fake):
-    client = Wallapop()
-    client.search("gamecube", category_id=10167, pages=1, delay=0)
-    comps = next(c for c in fake.calls if c[1].endswith("/search/components"))
-    assert comps[2]["category_id"] == 12800
-    assert "subcategory_ids" not in comps[2]
-
-
-def test_search_falls_back_to_legacy_when_no_search_id(fake):
+def test_search_does_not_bootstrap_or_fall_back(fake):
     fake.force_legacy = True
-    client = Wallapop()
-    items = client.search("gamecube", pages=1, delay=0)
-    assert len(items) == 1
-    legacy = next(c for c in fake.calls if c[1].endswith("/general/search"))
-    assert legacy[2]["keywords"] == "gamecube"
-    assert legacy[2]["distance"] == 1000000
+    result = Wallapop().search("gamecube")
+    assert result["count"] == 1 and len(fake.calls) == 1
+    assert len(search_calls(fake)) == 1
 
 
-def test_search_returns_items(fake):
-    client = Wallapop()
-    items = client.search("nintendo ds", pages=1, delay=0)
-    assert len(items) == 1
-    it = items[0]
-    assert it.id == RAW_ITEM["id"]
-    assert it.price == 45.0
-    assert it.title == "Nintendo DS Lite Blanca + Funda"
+def test_search_returns_normalized_records(fake):
+    result = Wallapop().search("nintendo ds")
+    assert result["count"] == 1
+    it = result["items"][0]
+    assert it["id"] == RAW_ITEM["id"]
+    assert it["price"] == 45.0
+    assert it["title"] == "Nintendo DS Lite Blanca + Funda"
 
 
 def test_item_has_image_urls(fake):
