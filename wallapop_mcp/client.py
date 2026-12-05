@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
 import re
@@ -33,6 +34,10 @@ from .config import (
 from .diagnostics import diagnostic_message, safe_error_payload
 from .http import ApiError, NotSentError, Response, eprint, http_request, http_request_raw
 from .models import Item, compact_listing, coordinate_pair, deep_find, extract_items, first, listing_distance_km, normalize_item
+from .search import (
+    CATEGORY_CACHE_TTL, CONDITIONS, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
+    finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor,
+)
 from .tokens import user_hash_of
 
 
@@ -214,6 +219,7 @@ class Wallapop:
         self.persist_fn = persist_fn
         self.web_cookies = web_cookies
         self.user: dict = {}
+        self._search_category_cache: tuple[float, list[dict]] | None = None
 
     def _headers(self, auth: bool = False) -> dict:
         device_id = (self.web_cookies or {}).get("device_id", "") or ""
@@ -348,125 +354,157 @@ class Wallapop:
 
     def search(
         self,
-        keywords: str,
+        keywords: Optional[str] = None,
         category_id: Optional[int] = None,
-        subcategory_ids: Optional[int] = None,
+        subcategory_ids: Optional[list[int]] = None,
         order_by: Optional[str] = None,
         latitude: Optional[float] = None,
         longitude: Optional[float] = None,
         pages: int = 1,
         delay: float = 0.0,
-        condition: Optional[str] = None,
+        conditions: Optional[list[str]] = None,
         min_price: Optional[float] = None,
         max_price: Optional[float] = None,
-        ship_only: Optional[bool] = None,
-    ) -> list[Item]:
-        if latitude is None or longitude is None:
-            latitude, longitude = DEFAULT_GEO
-        order = order_by or "most_relevance"
-        base = {
-            "keywords": keywords,
-            "source": "search_box",
-            "order_by": order,
-            "filters_source": "search_box",
-        }
-        if category_id:
-            category_id = self.top_level_category(category_id)
-            base["category_id"] = category_id
-        if subcategory_ids:
-            if not category_id:
-                category_id = self.category_for_subcategory(subcategory_ids)
-                if category_id is not None:
-                    base["category_id"] = category_id
-            base["subcategory_ids"] = subcategory_ids
-        if condition:
-            base["condition"] = condition
-        if min_price is not None:
-            base["min_sale_price"] = min_price
-        if max_price is not None:
-            base["max_sale_price"] = max_price
-        if ship_only:
-            base["is_shippable"] = "true"
-        if latitude is not None and longitude is not None:
-            base["latitude"] = latitude
-            base["longitude"] = longitude
-        components = self._request("GET", "/search/components", params=base)
-        if not components.ok:
-            raise ApiError(f"search failed ({components.status}): {components.error_reason or str(components.data)[:300]}")
-        search_id = first(deep_find(components.data, "search_id"))
-        if search_id:
-            return self._search_sections(base, search_id, pages, delay)
-        return self._search_legacy(keywords, category_id, order, latitude, longitude, condition=condition, subcategory_ids=subcategory_ids, min_price=min_price, max_price=max_price, ship_only=ship_only)
+        ship_only: bool = False,
+        max_distance_km: Optional[float] = None,
+        time_filter: Optional[str] = None,
+        next_cursor: Optional[str] = None,
+        detail_level: DetailLevel = "standard",
+        fields: Optional[list[str]] = None,
+    ) -> SearchResult:
+        """Fetch up to pages upstream pages, preserving an opaque continuation."""
+        started = time.monotonic()
+        selected = projection(detail_level, fields)
+        if keywords is not None and not isinstance(keywords, str):
+            raise ValueError("keywords must be a string")
+        if type(pages) is not int or not 1 <= pages <= MAX_PAGES:
+            raise ValueError(f"pages must be between 1 and {MAX_PAGES}")
+        if not finite_number(delay) or delay < 0:
+            raise ValueError("delay must be finite and non-negative")
+        cursor = validate_cursor(next_cursor)
+        if latitude is None and longitude is None:
+            center = None
+        elif finite_number(latitude) and finite_number(longitude):
+            center = coordinate_pair(latitude, longitude)
+            if center is None:
+                raise ValueError("invalid geographic coordinates")
+        else:
+            raise ValueError("latitude and longitude must be supplied together")
+        if max_distance_km is not None:
+            if not finite_number(max_distance_km) or max_distance_km <= 0 or center is None:
+                raise ValueError("max_distance_km must be finite and positive and requires coordinates")
+        for value in (min_price, max_price):
+            if value is not None and (not finite_number(value) or value < 0):
+                raise ValueError("prices must be finite and non-negative")
+        if min_price is not None and max_price is not None and min_price > max_price:
+            raise ValueError("min_price must not exceed max_price")
+        if order_by is not None and order_by not in ORDERS:
+            raise ValueError("unsupported order_by")
+        if time_filter is not None and time_filter != "today":
+            raise ValueError("time_filter must be today")
+        if type(ship_only) is not bool:
+            raise ValueError("ship_only must be a boolean")
+        if conditions is not None and (not isinstance(conditions, list) or not conditions
+                                       or any(c not in CONDITIONS for c in conditions)):
+            raise ValueError("conditions must be a non-empty array of supported values")
+        if category_id is not None and not positive_id(category_id):
+            raise ValueError("category_id must be a positive integer")
+        if subcategory_ids is not None and (not isinstance(subcategory_ids, list) or not subcategory_ids
+                                            or not all(positive_id(i) for i in subcategory_ids)):
+            raise ValueError("subcategory_ids must be a non-empty array of positive integers")
+        if category_id is not None or subcategory_ids is not None:
+            category_id = self._resolve_search_category(category_id, subcategory_ids or [])
 
-    def _search_sections(self, base: dict, search_id: str, pages: int, delay: float) -> list[Item]:
-        all_items: list[Item] = []
-        params = dict(base)
-        params.update({"search_id": search_id, "section_type": "organic_search_results", "source": "deep_link"})
-        next_page: Optional[str] = None
-        budget = max(pages, 1)
-        hops = 0
-        while budget > 0:
-            qp = dict(params)
-            if next_page:
-                qp["next_page"] = next_page
-            resp = self._request("GET", "/search/section", params=qp)
-            if not resp.ok:
-                raise ApiError(f"search failed ({resp.status}): {resp.error_reason or str(resp.data)[:300]}")
-            items = extract_items(resp.data)
-            if items:
-                all_items.extend(normalize_item(item) for item in items)
-                budget -= 1
-            next_page = first(deep_find(resp.data, "next_page"))
-            if not next_page:
-                break
-            hops += 1
-            if hops > 20:
-                break
-            if delay > 0:
-                time.sleep(delay + random.uniform(0, 0.5))
-        return all_items
-
-    def _search_legacy(
-        self,
-        keywords: str,
-        category_id: Optional[int],
-        order: str,
-        latitude: Optional[float],
-        longitude: Optional[float],
-        condition: Optional[str] = None,
-        subcategory_ids: Optional[int] = None,
-        min_price: Optional[float] = None,
-        max_price: Optional[float] = None,
-        ship_only: Optional[bool] = None,
-    ) -> list[Item]:
+        lat, lon = center if center is not None else DEFAULT_GEO
         params = {
-            "keywords": keywords,
-            "order_by": order,
-            "filters_source": "search_box",
-            "source": "search_box",
+            "keywords": keywords if keywords is not None else "",
+            "source": "deep_link", "filters_source": "search_box",
+            "section_type": "organic_search_results",
+            "order_by": order_by or "most_relevance",
         }
-        if category_id:
-            params["category_ids"] = category_id
-        if subcategory_ids:
-            params["subcategory_ids"] = subcategory_ids
-        if condition:
-            params["condition"] = condition
-        if min_price is not None:
-            params["min_sale_price"] = min_price
-        if max_price is not None:
-            params["max_sale_price"] = max_price
-        if ship_only:
-            params["is_shippable"] = "true"
-        if latitude is not None and longitude is not None:
-            params["latitude"] = latitude
-            params["longitude"] = longitude
-            params["distance"] = 1000000
-        resp = self._request("GET", "/general/search", params=params)
-        if not resp.ok:
-            raise ApiError(f"search failed ({resp.status}): {resp.error_reason or str(resp.data)[:300]}")
-        data = resp.data
-        objs = data.get("search_objects", []) if isinstance(data, dict) else []
-        return [normalize_item(obj) for obj in objs]
+        optional = {
+            "category_id": category_id,
+            "subcategory_ids": ",".join(map(str, dict.fromkeys(subcategory_ids))) if subcategory_ids else None,
+            "condition": ",".join(dict.fromkeys(conditions)) if conditions else None,
+            "min_sale_price": min_price, "max_sale_price": max_price,
+            "is_shippable": "true" if ship_only else None,
+            "latitude": lat, "longitude": lon, "distance_in_km": max_distance_km,
+            "time_filter": time_filter,
+        }
+        params.update({key: value for key, value in optional.items() if value is not None})
+
+        items: list[dict] = []
+        seen_ids: set[str] = set()
+        seen_cursors = {cursor} if cursor is not None else set()
+        diagnostics = {"duplicates_removed": 0, "outside_radius_removed": 0, "unknown_location_removed": 0}
+        scanned = 0
+        for index in range(pages):
+            query = dict(params)
+            if cursor is not None:
+                query["next_page"] = cursor
+            resp = self._request("GET", "/search/section", params=query)
+            if not resp.ok:
+                reason = diagnostic_message(safe_error_payload(resp.data))
+                raise ApiError(f"search failed ({resp.status})" + (f": {reason}" if reason else ""))
+            raw_items, cursor = parse_page(resp.data)
+            scanned += 1
+            if cursor is not None:
+                if cursor in seen_cursors:
+                    raise ApiError("search response contains repeated continuation cursor")
+                seen_cursors.add(cursor)
+            for raw in raw_items:
+                if raw["id"] in seen_ids:
+                    diagnostics["duplicates_removed"] += 1
+                    continue
+                seen_ids.add(raw["id"])
+                record = normalize_search_item(raw, center)
+                distance = record["distance_km"]
+                if max_distance_km is not None:
+                    if distance is None:
+                        diagnostics["unknown_location_removed"] += 1
+                        continue
+                    if distance > max_distance_km:
+                        diagnostics["outside_radius_removed"] += 1
+                        continue
+                if distance is not None:
+                    record["distance_km"] = round(distance, 2)
+                items.append(project(record, selected))
+            if cursor is None:
+                break
+            if delay > 0 and index + 1 < pages:
+                time.sleep(delay + random.uniform(0, 0.5))
+        logging.getLogger(__name__).debug(
+            "ordinary search: logical_search_requests=%d unique_returned=%d elapsed_seconds=%.3f diagnostics=%s",
+            scanned, len(items), time.monotonic() - started, diagnostics,
+        )
+        return {"ok": True, "items": items, "count": len(items), "pages_scanned": scanned,
+                "has_more": cursor is not None, "next_cursor": cursor, "diagnostics": diagnostics}
+
+    def _resolve_search_category(self, category_id: Optional[int], subcategory_ids: list[int]) -> int:
+        now = time.monotonic()
+        cache = self._search_category_cache
+        if cache is None or now - cache[0] >= CATEGORY_CACHE_TTL:
+            roots = self.categories()
+            if not roots:
+                raise ApiError("search category catalogue is empty")
+            self._search_category_cache = (time.monotonic(), roots)
+        else:
+            roots = cache[1]
+        root_ids = {node["id"] for node in roots}
+        if category_id is not None and category_id not in root_ids:
+            raise ValueError("category_id must identify a known top-level category")
+        for subcategory_id in subcategory_ids:
+            if subcategory_id in root_ids:
+                raise ValueError("subcategory_ids must identify nested categories")
+            root = next((node["id"] for node in roots
+                         if self._top_level_for(node, subcategory_id) is not None), None)
+            if root is None:
+                raise ValueError(f"unknown subcategory_id: {subcategory_id}")
+            if category_id is not None and root != category_id:
+                raise ValueError("all subcategories must belong to the same top-level category")
+            category_id = root
+        assert category_id is not None
+        return category_id
 
     def categories(self) -> list[dict[str, Any]]:
         """Return the search category tree (same source as the web sidebar).

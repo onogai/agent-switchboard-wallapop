@@ -109,7 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     se = sub.add_parser("search", help="search listings")
     add_search_args(se)
-    se.add_argument("keyword", nargs="+")
+    se.add_argument("keyword", nargs="*")
+    se.add_argument("--max-distance-km", type=float)
+    se.add_argument("--time-filter", choices=["today"])
+    se.add_argument("--next-cursor")
     se.set_defaults(func=cmd_search)
 
     dl = sub.add_parser("deals", help="find listings priced below market median")
