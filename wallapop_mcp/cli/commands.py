@@ -115,11 +115,12 @@ def _cli_items(result: dict) -> list[Item]:
             coordinates_known=row["latitude"] is not None and row["longitude"] is not None,
             images=row["images"] or [], top_profile=row["is_top_profile"],
         ))
-    return [item for item in items if not item.reserved and not item.sold]
+    return items
 
 
 def fetch_items(client: Wallapop, args: argparse.Namespace, keyword: str) -> list[Item]:
-    return _cli_items(fetch_search(client, args, keyword))
+    items = _cli_items(fetch_search(client, args, keyword))
+    return [item for item in items if not item.reserved and not item.sold]
 
 
 def deliver(client: Wallapop, it: Item, offer_pct: Optional[float], message: Optional[str], dry_run: bool) -> None:
@@ -482,12 +483,12 @@ def cmd_search(args: argparse.Namespace) -> int:
     client = Wallapop()
     keyword = " ".join(args.keyword)
     result = fetch_search(client, args, keyword)
-    items = _cli_items(result)
     if args.json:
         emit_json(result)
     elif args.csv:
         emit_csv(result["items"])
     else:
+        items = _cli_items(result)
         print(paint.bold(f"{len(items)} listings for {keyword!r}"))
         print_items(items)
     if result["has_more"] and not args.json:

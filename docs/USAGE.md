@@ -156,9 +156,9 @@ Common flags:
 
 > **`price_asc` hides prices**: Wallapop returns `0.00 €` (hidden price) in
 > results ordered by ascending price. Combined with `--ship-only` the first API
-> page comes back empty (0 € items have no shipping); the CLI follows the
-> `next_page` cursor and fetches the rest anyway. Adding `--min-price` avoids
-> the placeholder and returns real prices.
+> page may come back empty. Empty pages consume the page budget; increase
+> `--pages` or use the returned `--next-cursor` to continue. Adding `--min-price`
+> can avoid the placeholder.
 
 > **Category ids**: the full catalogue (18 top categories + all their
 > subcategories with ids) is in `docs/categories.json`, or live via
@@ -166,9 +166,12 @@ Common flags:
 >
 > - `--subcat` **without `--category` works**: the CLI climbs to the root node
 >   automatically (e.g. `--subcat 10088` → `category_id=24200`).
-> - `--category` with a **mid-level node** (e.g. `24203`, child of `24200`) is
->   also normalized to its root. The API accepts those ids but returns 0
->   results, which is why the CLI corrects them.
+> - For ordinary search, `--category` must be a top-level ID. Pass nested IDs
+>   (e.g. `24203`, child of `24200`) via `--subcat`; a nested `--category`
+>   is rejected rather than silently broadened.
+>
+> Ordinary search includes reserved and sold listings in table, JSON and CSV
+> output, just like MCP. Deals and watch still exclude them.
 
 ### Choosing a country / region
 

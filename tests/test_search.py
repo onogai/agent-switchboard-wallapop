@@ -155,3 +155,80 @@ def test_shipping_truth_table(item, user):
     raw = listing(shipping={"item_is_shippable": item, "user_allows_shipping": user})
     expected = False if item is False or user is False else True if item is user is True else None
     assert normalize_search_item(raw, None)["shippable"] is expected
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"categories": None}, {"categories": {}}, {"categories": [None]},
+    {"categories": [{"id": True}]}, {"categories": [{"id": 24200, "subcategories": {}}]},
+    {"categories": [{"id": 24200, "subcategories": [None]}]},
+])
+def test_malformed_category_catalogue_is_controlled(monkeypatch, body):
+    client = Wallapop()
+    calls = []
+    def request(method, path, **kwargs):
+        calls.append(path)
+        assert path == "/categories"
+        return Response(200, body, True, False)
+    monkeypatch.setattr(client, "_request", request)
+    with pytest.raises(ApiError, match="categories response"):
+        client.search(category_id=24200)
+    assert calls == ["/categories"]
+    assert client._search_category_cache is None
+
+
+def test_category_http_error_does_not_expose_raw_payload(monkeypatch):
+    client = Wallapop()
+    def request(method, path, **kwargs):
+        assert path == "/categories"
+        return Response(503, {"message": "temporarily unavailable",
+                              "credential": "synthetic-secret-should-not-leak"}, False, False)
+    monkeypatch.setattr(client, "_request", request)
+    with pytest.raises(ApiError, match="503.*temporarily unavailable") as exc:
+        client.search(category_id=24200)
+    assert "synthetic-secret" not in str(exc.value)
+    assert client._search_category_cache is None
+    monkeypatch.setattr(client, "_request", lambda *a, **k: Response(
+        503, {"credential": "synthetic-secret-should-not-leak"}, False, False))
+    with pytest.raises(ApiError, match=r"^categories failed \(503\)$"):
+        client.search(category_id=24200)
+
+
+@pytest.mark.parametrize("format_flag", [None, "--json", "--csv"])
+def test_cli_search_keeps_reserved_and_sold_in_all_formats(monkeypatch, capsys, format_flag):
+    import csv
+    import io
+    from wallapop_mcp.cli import commands
+    from wallapop_mcp.cli.main import main
+
+    records = [
+        listing("active", flags={"reserved": False, "sold": False}),
+        listing("reserved", flags={"reserved": True, "sold": False}),
+        listing("sold", flags={"reserved": False, "sold": True}),
+    ]
+    client, calls = client_with_pages(monkeypatch, page(records))
+    monkeypatch.setattr(commands, "Wallapop", lambda: client)
+    assert main(["search", "laptop"] + ([format_flag] if format_flag else [])) == 0
+    out = capsys.readouterr().out
+    if format_flag == "--json":
+        result = json.loads(out)
+        assert result["count"] == 3
+        assert [row["id"] for row in result["items"]] == ["active", "reserved", "sold"]
+    elif format_flag == "--csv":
+        assert [row["id"] for row in csv.DictReader(io.StringIO(out))] == ["active", "reserved", "sold"]
+    else:
+        assert "3 listings" in out
+        assert all(id in out for id in ("active", "reserved", "sold"))
+    assert len(calls) == 1
+
+
+def test_cli_deal_consumers_still_exclude_reserved_and_sold(monkeypatch):
+    from wallapop_mcp.cli.commands import fetch_items
+    from wallapop_mcp.cli.main import build_parser
+
+    client, _ = client_with_pages(monkeypatch, page([
+        listing("active", flags={"reserved": False, "sold": False}),
+        listing("reserved", flags={"reserved": True}),
+        listing("sold", flags={"sold": True}),
+    ]))
+    args = build_parser().parse_args(["deals", "laptop"])
+    assert [item.id for item in fetch_items(client, args, "laptop")] == ["active"]

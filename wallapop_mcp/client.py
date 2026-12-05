@@ -515,18 +515,27 @@ class Wallapop:
         """
         resp = self._request("GET", "/categories", params={"context": "search"})
         if not resp.ok:
-            raise ApiError(f"categories failed ({resp.status}): {resp.error_reason or str(resp.data)[:300]}")
+            reason = diagnostic_message(safe_error_payload(resp.data))
+            raise ApiError(f"categories failed ({resp.status})" + (f": {reason}" if reason else ""))
         data = resp.data
-        raw = data.get("categories", []) if isinstance(data, dict) else []
+        if not isinstance(data, dict) or not isinstance(data.get("categories"), list):
+            raise ApiError("categories response missing or malformed categories array")
 
         def clean(node: dict) -> dict[str, Any]:
+            if not isinstance(node, dict) or not positive_id(node.get("id")):
+                raise ApiError("categories response contains invalid category node")
+            children = node.get("subcategories")
+            if children is None:
+                children = []
+            if not isinstance(children, list):
+                raise ApiError("categories response contains malformed subcategories array")
             return {
-                "id": node.get("id"),
+                "id": node["id"],
                 "name": node.get("name", ""),
-                "subcategories": [clean(s) for s in node.get("subcategories") or []],
+                "subcategories": [clean(s) for s in children],
             }
 
-        return [clean(c) for c in raw]
+        return [clean(c) for c in data["categories"]]
 
     def category_for_subcategory(self, subcategory_id: int) -> Optional[int]:
         """Resolve the top-level category that a subcategory belongs to.
