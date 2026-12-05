@@ -273,3 +273,43 @@ def test_saved_search_radius_is_forwarded(tmp_path, monkeypatch):
     assert mcp_server.check_saved_search("test", **kwargs)["id"] == "s1"
     assert seen[0] == seen[1]
     assert seen[0]["max_radius_kms"] == 100
+
+
+@pytest.mark.parametrize("radius, upstream", [(200, "200"), (200.0, "200"), (200.1, "201"), (0.2, "1")])
+def test_mcp_search_radius_serializes_integer_and_filters_exactly(tmp_path, monkeypatch, radius, upstream):
+    import json
+    import math
+    from urllib.parse import parse_qs, urlsplit
+    import wallapop_mcp.http as http_mod
+
+    mcp_server._init(str(tmp_path), allow_writes=False)
+    urls = []
+
+    def at_distance(id, km):
+        return {"id": id, "location": {"latitude": math.degrees(km / 6371.0088),
+                                       "longitude": 0.0}}
+
+    payload = {"data": {"items": [at_distance("inside", radius - 0.05),
+                                   at_distance("outside", radius + 0.05)]},
+               "meta": {"next_page": None}}
+
+    def send(method, url, *args, **kwargs):
+        urls.append(url)
+        assert method == "GET"
+        parsed = urlsplit(url)
+        assert parsed.path.endswith("/search/section")
+        # Model the upstream rejection of non-integer radius query parameters.
+        if parse_qs(parsed.query).get("distance_in_km") != [upstream]:
+            return 400, b'{"message":"invalid distance_in_km"}', "application/json", {}
+        return 200, json.dumps(payload).encode("utf-8"), "application/json", {}
+
+    monkeypatch.setattr(http_mod, "_send", send)
+    result = asyncio.run(mcp_server.build_server(False).call_tool("item_search", {
+        "keywords": "laptop", "latitude": 0.0, "longitude": 0.0,
+        "max_distance_km": radius, "fields": ["id"],
+    }))
+    assert not result.is_error
+    data = json.loads(result.content[0].text)
+    assert data["items"] == [{"id": "inside"}]
+    assert data["diagnostics"]["outside_radius_removed"] == 1
+    assert len(urls) == 1
