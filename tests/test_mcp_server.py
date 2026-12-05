@@ -253,7 +253,7 @@ def test_search_delegates_new_contract(tmp_path, monkeypatch):
 def test_search_mcp_schema():
     tool = next(t for t in asyncio.run(mcp_server.build_server(False).list_tools())
                 if t.name == "item_search")
-    schema = tool.inputSchema
+    schema = tool.input_schema
     assert not {"detail", "condition", "shippable", "limit"} & set(schema["properties"])
     assert {"detail_level", "conditions", "ship_only", "next_cursor", "fields",
             "pages", "time_filter", "subcategory_ids"} <= set(schema["properties"])
