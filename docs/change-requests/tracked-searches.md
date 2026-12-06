@@ -2,16 +2,18 @@
 
 **Repository:** `onogai/agent-switchboard-wallapop`  
 **Proposed branch:** `feat/tracked-searches`  
-**Revision:** 1  
+**Revision:** 2  
 **Baseline:** `82fa53d088b757668860495171d310dc8cba4a10`  
-**Status:** Architecture agreed; implementation details and acceptance criteria for review  
+**Status:** Architecture agreed; revised after design review  
 **Stages:** W2 (local definitions), W3 (scanner/snapshots), W4 (webhook subscriptions)
 
 ## 1. Objective and scope
 
-Move deterministic marketplace monitoring out of Tasks/LLM workflows into the Wallapop addon. A tracked search is an addon-owned synthetic search consisting of one or more independent ordinary Wallapop search queries. The addon autonomously scans their complete result sets, deduplicates the union, persists immutable observations and signals relevant changes. A downstream consumer decides whether any deal is interesting.
+Make the Wallapop addon responsible for marketplace monitoring, independently of Tasks, LLMs and active MCP sessions. A tracked search is an addon-owned synthetic search combining one or more independent ordinary search queries. The addon periodically scans their complete result sets, deduplicates the union, stores snapshots and signals relevant changes. Consumers decide what is interesting and what to do about it.
 
-Reuse the ordinary Search API delivered in W1 (`docs/change-requests/search-api-redesign.md`) and the existing SQLite snapshot/diff/checkpoint design. Prefer small explicit data structures and straightforward control flow over frameworks.
+Goals: autonomous operation; no LLM tokens spent on search orchestration, deduplication or unchanged listings; reliable observation despite upstream filtering limitations; one reusable mechanism for any product. The laptop monitor is the first consumer, not a special case. An agent configures the search and evaluates changed candidates, rather than running the same 14 queries on every tick.
+
+Reuse the W1 ordinary Search API and the existing SQLite snapshot/diff/checkpoint design. Prefer straightforward code and data structures; add abstractions only when needed.
 
 In scope:
 
@@ -35,9 +37,18 @@ Live read-only REST experiments on 2026-12-06 (Málaga, radius 200 km, price EUR
 - A separate complete `modified` scan returned 504 unique listings over 24 pages (no continuation). First 5 pages contained 16/17 of the preceding 6-hour updates; the last 6-hour match was on page 8. The last 12- and 24-hour matches were on page 23, with long intervening gaps. This is a sample, not a guaranteed upstream ordering contract.
 - Empty and short pages can have continuation cursors. Geographic filtering requires the existing exact local radius check. The upstream integer-radius fix must remain intact.
 
-**Decision:** full scans only, without `time_filter` and without early stopping based on age, known IDs or empty/short pages. Do not rely on upstream ordering for detecting changes. The measured complete query above is not a measurement of all 14 production laptop queries; measure their total separately before W5.
+**Decision:** full scans only, without `time_filter` or early stopping based on age, known IDs or empty/short pages. Upstream ordering is not a reliable change cursor. Six hours is an operator-selected initial interval, adjustable per tracked search; it is not a measured optimal interval. Measure all 14 laptop queries before production migration.
 
-Storage: approximately 3,000 listings per tracked search is a working sizing estimate, not a cap. Existing compact JSON snapshots averaged about 636 bytes/listing in a historical 297-item example, suggesting about 229 MB of item payload for 3,000 listings x 4 scans/day x 30 days (excluding overhead and pinned history). SQLite full JSON observations remain appropriate. No normalization into per-item historical rows, compression, delta chain or external database is required.
+Storage: approximately 3,000 listings per tracked search is a working sizing estimate, not a cap. Existing compact JSON snapshots averaged about 636 bytes/listing in a historical 297-item example, suggesting about 229 MB of item payload for 3,000 listings x 4 scans/day x 30 days (excluding overhead and pinned history). SQLite full JSON observations remain appropriate; no normalized per-item history, compression, delta chain or external database is required.
+
+Rejected alternatives and rationale:
+
+| Alternative | Reason |
+|---|---|
+| Tasks-driven or native Wallapop saved-search polling | Repeated LLM orchestration; native replay had radius/category limitations |
+| Incremental scans using `newest`, `modified` or `today` | Newest misses updates; modified/today do not reliably enumerate recent changes |
+| Separate scheduler service or event broker | One sequential worker and SQLite suffice |
+| Reliable webhook delivery | A wake-up signal and consumer checkpoint comparison suffice for this use case; missed signals are tolerated |
 
 ## 3. Configuration model (W2)
 
@@ -55,9 +66,9 @@ Persist a local entity with:
 | `created_at`, `updated_at` | UTC timestamps |
 | `last_scan_at`, `last_success_at`, `next_scan_at`, `last_error` | Persisted scheduling/operational state (W3) |
 
-Use one table for definitions; no separate query table, independent query scheduling, inheritance, nesting or query DSL. Assign stable local query IDs to allow deterministic memberships and snapshot metadata. Query IDs are scoped to a tracked search; generated IDs are fine for newly added queries.
+Store queries as a JSON array in the definition. Queries have no independent lifecycle: no separate table, persistent query IDs, scheduling, inheritance or nesting. For snapshot diagnostics use the query's position in the captured definition.
 
-Each query has its own filters. The result is the union (logical OR) of all query result sets, deduplicated by marketplace item ID. Within a query, use the existing ordinary API semantics. Example:
+Each query has its own filters and ordinary Search API semantics. The result is their union, deduplicated by marketplace item ID. Example:
 
 ```json
 {
@@ -73,13 +84,11 @@ Each query has its own filters. The result is the union (logical OR) of all quer
 }
 ```
 
-These are illustrative criteria, not production configuration.
-
 ### R2. Criteria and validation
 
-Reuse W1 search validation and REST mapping for keywords, category/subcategories, coordinates/radius, price range, conditions and shipping. Category-only queries are supported. Validate configuration before storing it; reject unsupported keys and invalid values with safe actionable errors. No live scan is required to validate a structurally valid definition. Do not mutate an existing definition when validation fails.
+Reuse W1 criteria and validation for keywords, categories/subcategories, coordinates/radius, price range, conditions and shipping. Support category-only queries. Validate structure locally before storing; category catalogue checks can happen at scan time. Reject invalid or unsupported criteria atomically with actionable errors.
 
-Scanner-owned options are not stored in query definitions: pagination/cursor, `time_filter`, field projection/detail level, and ordering. Use a fixed supported order (`newest` proposed), follow the cursor to exhaustion, and store the standard normalized fields including full description, creation/modification timestamps, price/currency, URL and relevant status. No arbitrary truncation. An interval must be a positive finite integer; propose minimum 60 seconds to prevent tight loops. Scanner still serializes execution regardless of interval.
+Pagination, `time_filter`, projection and ordering are scanner-owned, not query options. Use `newest` as the fixed order and standard normalized fields (including full descriptions and timestamps); follow cursors to exhaustion. Intervals are positive integers (proposed minimum 60 seconds).
 
 ### R3. Management tools
 
@@ -92,7 +101,7 @@ Public names (actual registry names must match documentation):
 - `wallapop_tracked_search_delete` — remove the tracked search and its local dependent state.
 - `wallapop_tracked_search_scan` (W3) — request an immediate scan through the same scheduler, return whether queued/already running; no long MCP scan and no direct parallel worker.
 
-Use existing MCP authorization conventions: read-only annotations for reads, mutation annotations for writes; respect the write-enabled server configuration for configuration mutations, checkpoint movement and manual scan. No marketplace write operations are performed by monitoring.
+Use existing MCP authorization conventions and accurate annotations for reads/mutations; expose tracked mutations only in write-enabled mode. Monitoring never performs marketplace writes.
 
 Local tracked searches do not require a Wallapop login. Persist in a distinct addon-local SQLite database under `WALLAPOP_CONFIG_DIR` (/data in the deployed container); do not attach their existence to a remote account ID or session. Existing native monitoring is account-scoped via `monitor-<account_key>.sqlite3`; keep it intact. Reuse snapshot/diff logic where appropriate rather than duplicating business semantics. Existing native tool names and storage must not silently change.
 
@@ -102,7 +111,7 @@ Local tracked searches do not require a Wallapop login. Persist in a distinct ad
 
 One scheduler for the entire deployed addon; at most one tracked scan runs at a time across all searches. It operates independently of MCP requests, remote login and Tasks/Executor. Do not start a scheduler per MCP connection or stdio invocation.
 
-**Existing deployment constraint:** `packaging/http/Dockerfile` runs Supergateway over `wallapop-mcp --allow-writes --session /data`; stdio entry points are not a safe place for singleton ownership. Run one scanner under the existing addon container lifecycle (e.g. a supervised worker alongside the gateway), without a new Compose service, broker or task executor. The implementation brief must describe startup, singleton ownership, shutdown, and what happens if either long-running process exits. Preserve the authenticated HTTP MCP endpoint, port, persistent volume and deployment hardening. Do not require a native-HTTP migration to implement this CR. Stdio/CLI discovery and individual MCP sessions must not create additional scanners.
+Current HTTP packaging runs Supergateway over stdio MCP. Own the scanner at the addon-container level, not in MCP/CLI entry points. Preserve the authenticated MCP endpoint, deployment hardening and persistent volume. Startup, shutdown and failure must be observable and restartable; leave the simplest process arrangement to the developer. No additional Compose service or native-HTTP migration is required.
 
 Scheduling rules:
 
@@ -115,15 +124,15 @@ Scheduling rules:
 - Changing interval recalculates next due time from last completion (or now if none); changing query criteria makes enabled search due immediately. Renaming does not trigger a scan.
 - Operational status through MCP plus bounded sanitized logs only. No UI, external failure notifications, Core event integration or alerting subsystem.
 
-Persist due times and errors; avoid holding DB write transactions across network calls. Capture the configuration used at scan start; use a simple config version or equivalent transactional check to prevent a stale scan from publishing after query changes, disable or deletion. A name/interval-only change need not discard valid results. Ensure no partial snapshot or misleading success status after process interruption.
+Capture criteria at scan start. Before commit, verify that the search still exists, is enabled and the criteria are current; use a short transactional check rather than a separate versioning subsystem. Discard stale work without delaying a newly due scan or overwriting newer configuration/status. Name/interval-only changes need not invalidate results. Do not hold a write transaction across network calls.
 
 ### R5. Full scan and merge
 
-Execute all queries sequentially with the ordinary W1 search client. Continue cursor pagination in bounded API batches (W1 currently accepts up to 100 pages per call); continue beyond the per-call limit if there is another cursor. Detect malformed pages, repeated cursors, and incomplete runs. Do not silently publish a page-capped result. Empty/short pages never imply completion. If a protective execution/page budget is introduced, exceeding it fails the whole scan rather than publishing a partial observation.
+Execute all queries sequentially through the shared W1 search logic until the continuation cursor is exhausted, including across the public API's 100-page limit. Empty/short pages do not imply completion. Detect malformed pages, repeated cursors and incomplete scans. Any protective execution limit must fail the scan, not publish partial results.
 
-Apply validated upstream filters and exact local geography. Deduplicate IDs across pages, batches and queries. Record query memberships and per-query counts/pages in metadata. Reuse existing price conflict handling: inconsistent observations of the same ID/currency/price within a scan must not produce an artificial price change; mark ambiguous price explicitly (null + price_conflict or equivalent). Use Decimal/currency-safe comparisons; no conversion or rounding that changes amount.
+Apply W1 normalization and exact local geography. Deduplicate IDs across pages and queries; record per-query counts/pages and optionally memberships by query position. Reuse existing price conflict handling: if eligible observations of an ID contain conflicting known price/currency pairs, store an explicitly ambiguous price rather than generate a false change. The public W1 client currently deduplicates before returning results; the scanner must have access to observations before that deduplication, for example via shared internal page iteration. Keep the public search response and behavior unchanged; do not make a second HTTP request for conflicts.
 
-Publish one complete immutable snapshot after every successful scan, including zero listings or no changes. Insert snapshot, update latest pointer/status and clear prior error atomically. Any failed query, invalid page or stale configuration invalidates the run; retain the previous complete snapshot and record the failure. No transaction across HTTP calls.
+Publish one complete immutable snapshot after every successful scan, including zero listings or no changes. Insert the snapshot and update successful status/next due time atomically. Failed scans leave previous snapshots and checkpoints intact. A snapshot is a completed observation of upstream results during a scan, not an instantaneous transaction on Wallapop.
 
 Global policies:
 
@@ -137,21 +146,21 @@ Global policies:
 | Scan mode | Fixed | Complete, no time filter |
 | Criteria | Per query | Independently configured |
 
-Expose retention and pacing through documented addon configuration, not each query. The pacing rule covers all tracked scans; preserve existing ordinary interactive client behavior. Do not introduce a distributed cross-process rate limiter without a demonstrated requirement; honor existing upstream throttling/retry handling and avoid burst behavior. Provide clear diagnostics (pages, duration, distinct items, conflicts, failures) without raw listing payloads or credentials.
+Expose retention and scanner pacing through global addon configuration. The interval belongs to the synthetic search because its queries form one observation; retention is a storage policy and pacing an upstream-load policy. Keep interactive search behavior unchanged; no distributed rate limiter. Log pages, duration, distinct items, conflicts and failures without raw listings or credentials.
 
 ### R6. Snapshot and checkpoint semantics
 
-Reuse the existing full-JSON immutable snapshot approach, with tracked search ID, capture time, definition/configuration metadata, per-query diagnostics and full normalized items. Compare only snapshots belonging to the same tracked search. Do not use the literal list of query IDs as comparison identity: configuration changes must be comparable.
+Reuse immutable full-JSON snapshots with tracked search ID, capture time, captured criteria, diagnostics and normalized items. Comparison scope is the stable tracked search ID, not its current query configuration.
 
-Expose tracked-scoped snapshot list/latest, get, compare and checkpoint list/get/set/delete via MCP; names may follow existing `saved_search_*` patterns under `tracked_search_*`. Document exact public schemas, pagination, defaults and stable ordering. Reads of metadata/changes do not return all stored listing payloads by default. Allow filtering compare results by `kind` (at minimum new, price_drop, price_increase) to avoid transferring irrelevant records.
+Expose tracked-scoped snapshot list/get/compare and checkpoint list/set/delete via MCP. List snapshots newest first; obtain latest from the first metadata result rather than a separate tool. Use existing pagination and deterministic ordering; filter comparison results by kind before pagination to avoid unnecessary LLM input. Document schemas.
 
 Snapshot comparison:
-- `new`: ID absent from the chosen baseline and present in target. This means newly observed in the search, not necessarily newly published. First snapshot compared with an empty baseline returns all current items as new.
+- `new`: ID absent from the chosen baseline and present in target, including an ID that disappeared and returned. It means new relative to the baseline, not newly published. A null/empty baseline returns all target items as new. No lifetime registry of known IDs.
 - `price_drop` / `price_increase`: same ID, both prices known and unambiguous in same currency, with the respective numeric change.
 - `updated` and `not_observed` may remain available as existing snapshot comparison semantics, but are not webhook event types in this release. Absence means not observed in the complete result set, not proof of marketplace deletion or sale.
 - Changing name/interval does not invalidate history. Changing queries preserves baseline and stable tracked ID; additions can produce new observations for old listings. Record configuration scope change in comparison metadata. Do not reset the consumer checkpoint.
 
-Checkpoints are explicitly controlled by consumers and reference a snapshot of the same tracked search. Scanner never moves a consumer checkpoint. Support named pointers and explicit moves, including backwards, as in existing semantics. Prevent cross-search references. Expose a way to delete a checkpoint to release a retention pin. A consumer compares its last processed snapshot with a selected immutable target and advances only after successful processing. This is net state comparison, not a lossless history of every transient intermediate change; items that appear and vanish between observations, or price changes that revert before processing, may not be seen by the consumer.
+Named checkpoints reference snapshots of the same tracked search; consumers explicitly move or delete them, including backwards as in existing semantics. Scanner never advances them. Compare the last processed snapshot with an immutable target and advance only after successful processing. This is net state comparison, not a history of transient changes that revert before processing.
 
 ### R7. Lifecycle and retention
 
@@ -163,38 +172,21 @@ Automatically delete tracked snapshots older than configured retention (30 days 
 
 ### R8. Subscription configuration and event semantics
 
-One optional subscription per tracked search. Persist configuration and explicit non-empty event filter array containing any subset of:
+One optional subscription per tracked search: webhook URL and a non-empty event filter array containing any subset of `new`, `price_drop`, `price_increase`. Shopping uses `["new","price_drop"]`. Description, status and disappearance are not event types in v1. Expose trusted MCP upsert/delete and subscription status; no public registration endpoint or generic filter DSL.
 
-- `new`
-- `price_drop`
-- `price_increase`
-
-No description, status or disappearance webhook events in v1. Keep schema extensible by adding event types later, not a generic expression language. Expose trusted MCP management (get/list, upsert, delete); validate URL and filter; replacing a subscription is explicit. No arbitrary public registration endpoint.
-
-Scanner compares each newly committed snapshot with its immediately preceding successful snapshot (or empty baseline on first scan). If the subscription's event types intersect the non-zero counts, send a single POST for that snapshot, not one HTTP request per item. Send after commit; include only matching event types/counts, with no listing descriptions, seller data, credentials or other private content. For example:
-
-```json
-{
-  "event": "tracked_search.changed",
-  "tracked_search_id": "ts-123",
-  "snapshot_id": "snap-456",
-  "changes": {"new": 5, "price_drop": 2}
-}
-```
-
-A shopping subscription uses `["new","price_drop"]`. Price increases are supported but need not trigger shopping Tasks. No matching changes = no request. No webhook for an unsuccessful/incomplete scan. If subscription is created after a prior baseline, there is no replay; consumer may perform an initial checkpoint comparison independently.
+Compare each successful snapshot with its immediately preceding successful snapshot (empty baseline for the first). After commit, send one **empty POST** to the configured URL if any change matches the filter, not one request per item. No match or unsuccessful scan means no request. The webhook is only a wake-up signal; the consumer already knows its tracked search and retrieves the latest snapshot/diff through MCP. No replay on subscription creation.
 
 ### R9. Delivery and safety
 
 Best-effort signal, not reliable event delivery. No retries, ACKs, outbox, broker, delivery guarantee or durable queue; a failed POST does not roll back snapshot or prevent future scans. Log safe status/error only; never log webhook URL/token or response body. Use a bounded timeout (proposed 10 s), HTTP(S), no redirects/environment proxies, no inherited Wallapop credentials/cookies, and no response-body processing. Private service URLs allowed for internal integration; document trusted configuration/SSRF implications. Treat URLs as sensitive; do not expose secrets in list/status responses; registration tools and any full URL access must be restricted to trusted callers. Respect removal/disable before delivery; an already in-flight request may finish.
 
-Reference the existing Telegram addon pattern (`docs/inbox-webhooks.md`), not its repeating signal protocol: this CR deliberately sends at most one best-effort attempt per committed snapshot. Do not create a shared webhook framework.
+Reuse the Telegram inbox webhook pattern (empty POST), not its repeating-signal protocol. Attempt delivery at most once per committed snapshot. No shared webhook framework.
 
 ### R10. Consumer integration contract (W5 follow-up)
 
-Tasks consumes webhook as a wake-up signal, reads the latest complete snapshot or specified immutable target, compares against its own last processed checkpoint, and advances that checkpoint only after downstream processing succeeds. Daily/periodic control launch can recover missed webhook signals. The exact Tasks trigger endpoint, authentication and payload handling must be validated in W4 against the deployed Tasks contract; if it only supports an empty POST, preserve the semantic signal and obtain snapshot ID via MCP rather than changing Tasks under this CR. Do not claim end-to-end integration before this acceptance.
+Tasks consumes the webhook as a wake-up signal, reads the latest complete snapshot, compares against its checkpoint and advances only after successful downstream processing. A periodic control launch can recover missed signals as a net diff. Consumer policy (LLM selection, price thresholds, Telegram, feedback) and serialized/coalesced executions remain outside the addon.
 
-Consumer policy (LLM selection, price thresholds, Telegram, feedback) remains outside addon. Serialize/coalesce downstream executions for a search or otherwise avoid moving checkpoint backwards unintentionally; production orchestration belongs in W5. No direct LLM invocation by scanner.
+W4 tests the outbound HTTP contract against a test receiver. A dedicated Tasks webhook trigger has not been confirmed in current Tasks code; exact endpoint, authentication and production orchestration are W5 work. Do not modify Tasks or make W4 conditional on its readiness.
 
 ## 6. Implementation stages
 
@@ -202,8 +194,8 @@ Consumer policy (LLM selection, price thresholds, Telegram, feedback) remains ou
 |---|---|---|
 | W2 | Local DB/definitions CRUD, validation, schema/docs, isolated `modified` search support | Unit/MCP contract tests; existing native tests pass |
 | W3 | Singleton scanner lifecycle, scheduling, complete snapshots, diff, checkpoint, retention | Deterministic unit tests and actual deployed-container acceptance |
-| W4 | Filtered webhook subscription and delivery | Mock receiver + supported Tasks trigger contract smoke test; no production task changes |
-| W5 (later) | Migrate laptop and other monitors after sizing/acceptance | Separate operator approval |
+| W4 | Filtered webhook subscription and delivery | Test HTTP receiver; independent of Tasks |
+| W5 (later) | Validate Tasks trigger and migrate monitors after sizing/acceptance | Separate operator approval |
 | W6 (later) | Remove temporary task/state and deprecated monitoring only when proven redundant | Separate approval |
 
 W2–W4 may be separate PRs/stacked changes. Do not ship an enabled scanner that fails silently, spins or starts per session. Do not remove the native monitoring code or modify production task definitions in these stages.
@@ -212,17 +204,17 @@ W2–W4 may be separate PRs/stacked changes. Do not ship an enabled scanner that
 
 **A1 — Definitions and compatibility.** Create/read/update/disable/re-enable/delete multiple searches; validate each query using W1 semantics; rejected changes are atomic; configuration survives restart; native saved search and monitoring behavior, DB and contracts are unchanged. Public search works without login. Verify tool schemas, annotations, authorization and safe error messages.
 
-**A2 — Full scans.** Fixtures exercise multiple independent filters, cross-query/page/batch duplicates, sparse/empty intermediate pages, continuation beyond 100 pages across batches, repeated/malformed cursors, exact local radius including fractional values and price conflicts. Confirm only one complete union is published; scanner never sends time_filter or stops at known IDs. Full description/timestamps retained; no redundant item-detail HTTP requests.
+**A2 — Full scans.** Fixtures exercise multiple independent filters, cross-query/page duplicates (including conflicting prices hidden by public deduplication), sparse/empty intermediate pages, continuation beyond the public 100-page limit, repeated/malformed cursors and exact local radius including fractional values. Confirm only one complete union is published; scanner never sends time_filter or stops at known IDs. Full description/timestamps retained; no redundant item-detail HTTP requests.
 
-**A3 — Scheduling and lifecycle.** Fake-clock tests for immediate first run, interval, 15-minute failure retry, restart with overdue jobs, coalescing manual requests, two due searches serialized, disable/delete during scan, stale query update, zero-result success, and no partial publish after simulated interruption. Integration test through actual addon deployment with two independent MCP sessions and no MCP session: exactly one scanner, persisted state, clean shutdown/restart, no new Compose service, authenticated MCP access remains functional.
+**A3 — Scheduling and lifecycle.** Fake-clock tests for immediate first run, interval, 15-minute failure retry, restart with overdue jobs, coalescing manual requests, two due searches serialized, disable/delete or criteria change during scan, immediate rescan after criteria changes, zero-result success, and no partial publish after simulated interruption. Integration test through actual addon deployment with two independent MCP sessions and no MCP session: exactly one scanner, persisted state, clean shutdown/restart, no new Compose service, authenticated MCP access remains functional.
 
 **A4 — Atomicity and status.** Failed query leaves previous latest snapshot/checkpoints intact. No database write lock held during simulated slow REST request; reads/edits remain usable. Success and new snapshot pointer commit together; error logs/status safe; scanner does not advance checkpoint. Crash/failure tests demonstrate no partial observation.
 
-**A5 — Snapshot comparison.** Compare first observation to empty baseline; repeated unchanged IDs/prices; price drop/increase, missing/ambiguous price, currency change, newly added query and not-observed item. Validate same tracked ID across scope changes and reject comparisons across searches. Verify paging, kind filters and checkpoint movement/delete, including backward and cross-search validation.
+**A5 — Snapshot comparison.** Compare first observation to empty baseline; unchanged and reappearing IDs; price drop/increase, missing/ambiguous price, currency change, newly added query and not-observed item. Validate same tracked ID across scope changes and reject comparisons across searches. Verify paging, kind filters and checkpoint movement/delete, including backward and cross-search validation.
 
 **A6 — Retention.** Controlled-time tests for 30-day cleanup, latest and checkpoint exceptions, disabled searches, removal of released pins, isolated deletion/cascade and native DB preservation.
 
-**A7 — Webhooks.** Test each supported event and combined filters, no changes/no match/no request, initial scan, exactly one POST after successful commit, payload counts, no external notification on failed scan, timeout/non-2xx/redirect handling, no retry/rollback, remove/disable behavior, and no leaking URL/token in logs. Verify downstream comparison from checkpoint spanning missed notifications; document net-diff limitation.
+**A7 — Webhooks.** Test each supported event and combined filters, no changes/no match/no request, initial scan, exactly one empty POST after successful commit, no external notification on failed scan, timeout/non-2xx/redirect handling, no retry/rollback, remove/disable behavior, and no leaking URL/token in logs. Verify checkpoint comparison across missed signals with a test consumer; document net-diff limitation.
 
 **A8 — Live REST and efficiency.** In read-only test environment run representative complete searches, including all 14 existing laptop query criteria using current filters (Málaga 200 km, EUR 150–800). Report per-query pages, unique/duplicate count, elapsed time, HTTP errors/429, total union items, snapshot byte size, peak storage estimate and pacing. Confirm `modified` accepted through public MCP and CLI with docs warning it is not strict modified_at order. Do not use a fixed sample count as acceptance threshold. No LLM required for scan. If workload is excessive, report evidence before proposing a different strategy; do not silently implement partial scan.
 
@@ -236,10 +228,10 @@ Before W2/W3/W4 implementation, provide a short response confirming:
 2. Singleton ownership in the current Supergateway deployment, process lifecycle, scan/update/delete races, transaction boundaries.
 3. How full pagination and global scanner pacing work across query/batch boundaries; what fails closed rather than publishing partial data.
 4. Definition of comparison scope, first-scan baseline, conflict behavior and retention/checkpoint pins.
-5. Webhook contract compatibility with Tasks, safe URL handling and stage-specific tests.
+5. Minimal webhook contract, safe URL handling and stage-specific tests.
 6. Any proposed departure from this CR or additional complexity with justification.
 
-The design choices not explicitly discussed with the operator (implementation defaults, DB isolation, manual-scan semantics, supervisor approach, precise tool names and trigger compatibility) are proposed here for implementation review, not permission to redesign unrelated components.
+Implementation defaults, DB isolation, manual-scan semantics and exact tool names remain subject to design review. Do not redesign unrelated components.
 
 ## 9. Related sources
 
