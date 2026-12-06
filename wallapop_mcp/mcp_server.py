@@ -33,7 +33,8 @@ from .diagnostics import diagnostic_message, safe_error_payload, safe_text
 from .http import ApiError, Response
 from .ids import resolve_internal_id
 from .models import compact_listing, coordinate_pair, listing_distance_km, offer_state_summary, parse_offer_events
-from . import monitor
+from . import monitor, tracked_searches
+from .tracked_searches import TrackedQuery
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .search import DetailLevel, MAX_PAGES
 from .session import build_client
@@ -45,7 +46,7 @@ _lock = threading.Lock()  # the client is not designed for concurrent use
 
 Tab = Literal["ongoing", "finished"]
 OrderBy = Literal[
-    "most_relevance", "newest", "price_low_to_high", "price_high_to_low", "closest"
+    "most_relevance", "newest", "price_low_to_high", "price_high_to_low", "closest", "modified"
 ]
 Condition = Literal[
     "un_opened", "in_box", "new", "as_good_as_new", "good", "fair", "has_given_it_all"
@@ -441,6 +442,53 @@ def get_offer_status(conversation_id: str) -> dict:
     )
 
 
+# --- local tracked search tools -------------------------------------------
+
+def _tracked_call(fn, *args, **kwargs) -> dict:
+    try:
+        if not tracked_searches.monitor_enabled():
+            raise ValueError("tracked monitoring is disabled")
+        return fn(Path(_cfg.CONFIG_DIR) / "tracked-searches.sqlite3", *args, **kwargs)
+    except ValueError as exc:
+        return _known_error(exc)
+    except sqlite3.Error:
+        return _known_error(ValueError("local tracked monitoring state unavailable"))
+
+
+def tracked_search_list() -> dict:
+    """List local tracked searches and compact scheduling status; no Wallapop login needed."""
+    return _tracked_call(tracked_searches.list_searches)
+
+
+def tracked_search_get(search_id: str) -> dict:
+    """Read one local tracked search definition, queries and status."""
+    return _tracked_call(tracked_searches.get_search, search_id)
+
+
+def tracked_search_create(
+    name: str, queries: Annotated[list[TrackedQuery], Field(min_length=1)],
+    enabled: bool = True,
+    interval_seconds: Annotated[int, Field(ge=60, strict=True)] = 21600,
+) -> dict:
+    """Create a local tracked search; enabled searches are due immediately."""
+    return _tracked_call(tracked_searches.create_search, name, queries, enabled, interval_seconds)
+
+
+def tracked_search_update(
+    search_id: str, name: str | None = None, enabled: bool | None = None,
+    interval_seconds: Annotated[int | None, Field(ge=60, strict=True)] = None,
+    queries: Annotated[list[TrackedQuery] | None, Field(min_length=1)] = None,
+) -> dict:
+    """Patch a local tracked search; omitted/null fields are unchanged. Queries replace the whole array."""
+    return _tracked_call(tracked_searches.update_search, search_id, name=name, enabled=enabled,
+                         interval_seconds=interval_seconds, queries=queries)
+
+
+def tracked_search_delete(search_id: str) -> dict:
+    """Delete a tracked search and its local history; never delete marketplace data."""
+    return _tracked_call(tracked_searches.delete_search, search_id)
+
+
 # --- write tools (only registered with --allow-writes) ---------------------
 
 def set_favorite(item_id: ItemRef, favorited: bool) -> dict:
@@ -680,6 +728,8 @@ _READ_TOOLS = {
     "saved_search_compare_snapshots": compare_snapshots,
     "saved_search_list_checkpoints": list_checkpoints,
     "saved_search_set_checkpoint": set_checkpoint,
+    "tracked_search_list": tracked_search_list,
+    "tracked_search_get": tracked_search_get,
 }
 _WRITE_TOOLS = {
     "account_set_favorite": set_favorite,
@@ -695,6 +745,9 @@ _WRITE_TOOLS = {
     "my_listing_delete": delete_item,
     "saved_search_create": save_search,
     "saved_search_delete": remove_saved_search,
+    "tracked_search_create": tracked_search_create,
+    "tracked_search_update": tracked_search_update,
+    "tracked_search_delete": tracked_search_delete,
 }
 
 
@@ -724,7 +777,10 @@ def build_server(allow_writes: bool):
 
     local_reads = {"account_status", "saved_search_list_snapshots", "saved_search_get_snapshot",
                    "saved_search_compare_snapshots", "saved_search_list_checkpoints"}
+    tracked_enabled = tracked_searches.monitor_enabled()
     for name, fn in _READ_TOOLS.items():
+        if name.startswith("tracked_search_") and not tracked_enabled:
+            continue
         # Monitoring has local state even when marketplace mutations are disabled.
         if name == "saved_search_scan":
             hints = ToolAnnotations(readOnlyHint=False, destructiveHint=False,
@@ -734,13 +790,21 @@ def build_server(allow_writes: bool):
                                     idempotentHint=True, openWorldHint=False)
         else:
             hints = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
-                                    idempotentHint=True, openWorldHint=name not in local_reads)
+                                    idempotentHint=True, openWorldHint=name not in local_reads and not name.startswith("tracked_search_"))
         mcp.tool(name=name, annotations=hints)(fn)
     if allow_writes:
         for name, fn in _WRITE_TOOLS.items():
-            mcp.tool(name=name, annotations=ToolAnnotations(
-                readOnlyHint=False, destructiveHint=True,
-                idempotentHint=False, openWorldHint=True))(fn)
+            if name.startswith("tracked_search_"):
+                if not tracked_enabled:
+                    continue
+                hints = ToolAnnotations(readOnlyHint=False,
+                                        destructiveHint=name != "tracked_search_create",
+                                        idempotentHint=name == "tracked_search_update",
+                                        openWorldHint=False)
+            else:
+                hints = ToolAnnotations(readOnlyHint=False, destructiveHint=True,
+                                        idempotentHint=False, openWorldHint=True)
+            mcp.tool(name=name, annotations=hints)(fn)
     return mcp
 
 

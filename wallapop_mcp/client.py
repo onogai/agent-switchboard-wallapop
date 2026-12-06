@@ -36,7 +36,7 @@ from .http import ApiError, NotSentError, Response, eprint, http_request, http_r
 from .models import Item, compact_listing, coordinate_pair, deep_find, extract_items, first, listing_distance_km, normalize_item
 from .search import (
     CATEGORY_CACHE_TTL, CONDITIONS, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
-    finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor,
+    finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor, validate_search_criteria,
 )
 from .tokens import user_hash_of
 
@@ -382,36 +382,16 @@ class Wallapop:
         if not finite_number(delay) or delay < 0:
             raise ValueError("delay must be finite and non-negative")
         cursor = validate_cursor(next_cursor)
-        if latitude is None and longitude is None:
-            center = None
-        elif finite_number(latitude) and finite_number(longitude):
-            center = coordinate_pair(latitude, longitude)
-            if center is None:
-                raise ValueError("invalid geographic coordinates")
-        else:
-            raise ValueError("latitude and longitude must be supplied together")
-        if max_distance_km is not None:
-            if not finite_number(max_distance_km) or max_distance_km <= 0 or center is None:
-                raise ValueError("max_distance_km must be finite and positive and requires coordinates")
-        for value in (min_price, max_price):
-            if value is not None and (not finite_number(value) or value < 0):
-                raise ValueError("prices must be finite and non-negative")
-        if min_price is not None and max_price is not None and min_price > max_price:
-            raise ValueError("min_price must not exceed max_price")
+        center = validate_search_criteria(
+            keywords=keywords, category_id=category_id, subcategory_ids=subcategory_ids,
+            latitude=latitude, longitude=longitude, conditions=conditions,
+            min_price=min_price, max_price=max_price, ship_only=ship_only,
+            max_distance_km=max_distance_km,
+        )
         if order_by is not None and order_by not in ORDERS:
             raise ValueError("unsupported order_by")
         if time_filter is not None and time_filter != "today":
             raise ValueError("time_filter must be today")
-        if type(ship_only) is not bool:
-            raise ValueError("ship_only must be a boolean")
-        if conditions is not None and (not isinstance(conditions, list) or not conditions
-                                       or any(c not in CONDITIONS for c in conditions)):
-            raise ValueError("conditions must be a non-empty array of supported values")
-        if category_id is not None and not positive_id(category_id):
-            raise ValueError("category_id must be a positive integer")
-        if subcategory_ids is not None and (not isinstance(subcategory_ids, list) or not subcategory_ids
-                                            or not all(positive_id(i) for i in subcategory_ids)):
-            raise ValueError("subcategory_ids must be a non-empty array of positive integers")
         if category_id is not None or subcategory_ids is not None:
             category_id = self._resolve_search_category(category_id, subcategory_ids or [])
 

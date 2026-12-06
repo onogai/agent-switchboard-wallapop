@@ -74,3 +74,11 @@ python -m wallapop_mcp.benchmark_monitor
 ```
 
 Use `--second-scan` for a second fresh scan. Gateway tool calls have a 60-second deadline in current Switchboard Core; compare full-scan wall time with that deadline, including session initialization overhead. For larger search sets, use explicit search_ids and stable per-selection run IDs, or raise the upstream deadline after measuring. Do not change the monitoring rule until the live scan is validated.
+
+
+## Local tracked searches (W2)
+
+`WALLAPOP_TRACKED_MONITOR_ENABLED=true` is the current default. Set it to
+`false` in the add-on environment and restart to hide tracked tools without
+removing local state. W2 provides definition CRUD only; the scanner is W3.
+See [tracked searches](docs/TRACKED_SEARCHES.md).

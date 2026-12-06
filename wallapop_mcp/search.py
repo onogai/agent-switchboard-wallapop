@@ -17,7 +17,7 @@ from .models import coordinate_pair, extract_images, listing_price
 
 MAX_PAGES = 100
 CATEGORY_CACHE_TTL = 3600
-ORDERS = ("most_relevance", "newest", "price_low_to_high", "price_high_to_low", "closest")
+ORDERS = ("most_relevance", "newest", "price_low_to_high", "price_high_to_low", "closest", "modified")
 CONDITIONS = ("un_opened", "in_box", "new", "as_good_as_new", "good", "fair", "has_given_it_all")
 DetailLevel = Literal["minimal", "standard", "full"]
 MINIMAL = (
@@ -252,3 +252,38 @@ def normalize_search_item(raw: dict, center: tuple[float, float] | None) -> dict
         "favorited": _bool(raw.get("favorited")),
         "is_favoriteable": _bool(raw.get("is_favoriteable")),
     }
+
+
+def validate_search_criteria(*, keywords=None, category_id=None, subcategory_ids=None,
+                             latitude=None, longitude=None, conditions=None, min_price=None,
+                             max_price=None, ship_only=False, max_distance_km=None):
+    """Validate ordinary filters locally; category catalogue resolution stays in the client."""
+    if keywords is not None and not isinstance(keywords, str):
+        raise ValueError("keywords must be a string")
+    if latitude is None and longitude is None:
+        center = None
+    elif finite_number(latitude) and finite_number(longitude):
+        center = coordinate_pair(latitude, longitude)
+        if center is None:
+            raise ValueError("invalid geographic coordinates")
+    else:
+        raise ValueError("latitude and longitude must be supplied together")
+    if max_distance_km is not None:
+        if not finite_number(max_distance_km) or max_distance_km <= 0 or center is None:
+            raise ValueError("max_distance_km must be finite and positive and requires coordinates")
+    for value in (min_price, max_price):
+        if value is not None and (not finite_number(value) or value < 0):
+            raise ValueError("prices must be finite and non-negative")
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise ValueError("min_price must not exceed max_price")
+    if type(ship_only) is not bool:
+        raise ValueError("ship_only must be a boolean")
+    if conditions is not None and (not isinstance(conditions, list) or not conditions
+                                   or any(c not in CONDITIONS for c in conditions)):
+        raise ValueError("conditions must be a non-empty array of supported values")
+    if category_id is not None and not positive_id(category_id):
+        raise ValueError("category_id must be a positive integer")
+    if subcategory_ids is not None and (not isinstance(subcategory_ids, list) or not subcategory_ids
+                                        or not all(positive_id(i) for i in subcategory_ids)):
+        raise ValueError("subcategory_ids must be a non-empty array of positive integers")
+    return center

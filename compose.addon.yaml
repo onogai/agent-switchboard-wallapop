@@ -8,6 +8,7 @@ services:
     environment:
       HOME: /tmp
       WALLAPOP_CONFIG_DIR: /data
+      WALLAPOP_TRACKED_MONITOR_ENABLED: "${WALLAPOP_TRACKED_MONITOR_ENABLED:-true}"
     volumes:
       - "${SWITCHBOARD_ADDON_STATE:?}/data:/data"
       - "${SWITCHBOARD_ADDON_STATE:?}/secrets/mcptoken:/run/secrets/mcptoken:ro"

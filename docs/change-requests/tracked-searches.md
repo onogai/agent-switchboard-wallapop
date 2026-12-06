@@ -241,3 +241,20 @@ Implementation defaults, DB isolation, manual-scan semantics and exact tool name
 - [Deployed HTTP packaging](../../packaging/http/Dockerfile)
 - [Addon Compose deployment](../../compose.addon.yaml)
 - [Telegram inbox webhook reference](https://github.com/onogai/agent-switchboard-telegram/blob/main/docs/inbox-webhooks.md)
+
+
+## 10. Agreed implementation clarifications (2026-12-06)
+
+- Create defaults to enabled=true. Global WALLAPOP_TRACKED_MONITOR_ENABLED
+  defaults to true for now; false hides tracked tools and launches neither
+  scanner nor supervisor (W3). Preserve state; restart applies configuration.
+  Generic headless installer parameterization and changing the default later
+  are separate Core work.
+- W3 uses a single active_scan_id field for running state, coalescing and
+  invalidation (including disable/re-enable); no attempt history or leases.
+- Reuse process-local HTTP pacing, 2 s for scanner; idle poll 5 s.
+- Store item_count in snapshot metadata and paginate metadata in SQL.
+- Retain native price comparison semantics (including two unknown currencies);
+  ambiguous prices do not generate price changes.
+- Registry names omit wallapop_ prefix, consistent with existing MCP registry;
+  Switchboard applies the source prefix. W2/W3/W4 remain separate gates.

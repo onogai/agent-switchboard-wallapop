@@ -1,0 +1,37 @@
+# Local tracked searches — W2
+
+Tracked definitions are independent of Wallapop accounts. State is in
+`tracked-searches.sqlite3` under `WALLAPOP_CONFIG_DIR` (/data in Docker).
+The first CRUD call initializes schema version 1. Native saved searches and
+account-scoped monitor files are unchanged.
+
+W2 exposes definition management only: no worker, snapshots, or webhook
+delivery until subsequent stages. Enabled definitions are marked due now.
+
+| MCP registry name | Arguments |
+|---|---|
+| tracked_search_list | none |
+| tracked_search_get | search_id |
+| tracked_search_create | name, queries, enabled=true, interval_seconds=21600 |
+| tracked_search_update | search_id, optional name/enabled/interval_seconds/queries |
+| tracked_search_delete | search_id |
+
+Switchboard may prepend the source prefix. List omits query bodies; get and
+mutations return the definition/status. Queries are nonempty arrays of ordinary
+filters (keywords, category_id, subcategory_ids, conditions, min_price,
+max_price, ship_only, latitude, longitude, max_distance_km). Category-only
+queries work; catalogue validation is deferred to scanning. Scanner-owned
+pagination, projection, time filter and order are rejected. The minimum
+interval is 60 seconds. Omitted or null patch arguments are unchanged;
+queries replaces the entire array atomically. No login is required; mutations
+require --allow-writes. Deletion destroys local state, not marketplace data.
+
+Global `WALLAPOP_TRACKED_MONITOR_ENABLED` defaults to true for this release;
+false hides all tracked tools and leaves the database untouched. Restart to
+apply changes. W3 will conditionally launch the scanner/supervisor using the
+same setting. No Core changes are required.
+
+Manual W2 test: start an isolated HTTP add-on with an empty /data and a test
+MCP token, create a definition, read/list it, disable/re-enable, restart and
+verify persistence; delete it. Repeat with the flag false and verify no
+tracked tools. Do not modify production definitions or native saved searches.
