@@ -2,7 +2,7 @@
 
 Tracked definitions are independent of Wallapop accounts. State is in
 `tracked-searches.sqlite3` under `WALLAPOP_CONFIG_DIR` (/data in Docker).
-The first CRUD call initializes schema version 1. Native saved searches and
+The first CRUD call initializes the current schema (v2 after W3.1). Native saved searches and
 account-scoped monitor files are unchanged.
 
 W2 exposes definition management only: no worker, snapshots, or webhook

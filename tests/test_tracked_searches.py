@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
 
@@ -85,4 +84,4 @@ def test_modified_order(monkeypatch):
     assert calls[0]["order_by"] == "modified"
     assert ORDER_ALIASES["modified"] == "modified"
     tools = {t.name: t for t in asyncio.run(mcp_server.build_server(False).list_tools())}
-    assert "modified" in json.dumps(tools["item_search"].inputSchema)
+    assert "modified" in json.dumps(tools["item_search"].input_schema)
