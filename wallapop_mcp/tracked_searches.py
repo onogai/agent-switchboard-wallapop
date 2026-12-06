@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from .search import validate_search_criteria
 
@@ -58,6 +58,30 @@ CREATE TABLE tracked_searches (
 """
 
 
+_SNAPSHOT_SCHEMA = (
+    """CREATE TABLE snapshots (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        tracked_search_id TEXT NOT NULL REFERENCES tracked_searches(id) ON DELETE CASCADE,
+        captured_at TEXT NOT NULL,
+        queries TEXT NOT NULL,
+        diagnostics TEXT NOT NULL,
+        items TEXT NOT NULL,
+        item_count INTEGER NOT NULL,
+        price_conflicts INTEGER NOT NULL,
+        UNIQUE(tracked_search_id, id)
+    )""",
+    "CREATE INDEX snapshots_search_sequence ON snapshots(tracked_search_id, sequence DESC)",
+    """CREATE TABLE checkpoints (
+        tracked_search_id TEXT NOT NULL REFERENCES tracked_searches(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        snapshot_id TEXT NOT NULL,
+        PRIMARY KEY(tracked_search_id, name),
+        FOREIGN KEY(tracked_search_id, snapshot_id) REFERENCES snapshots(tracked_search_id, id) ON DELETE CASCADE
+    )""",
+)
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -72,15 +96,21 @@ def database(path: Path):
     with closing(sqlite3.connect(path, timeout=5)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA journal_mode=WAL")
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                db.execute(_SCHEMA)
-                db.execute("PRAGMA user_version=1")
-            elif version != 1:
-                raise ValueError("unsupported tracked monitoring schema version")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version != 2:
+            db.execute("PRAGMA journal_mode=WAL")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
+                    db.execute(_SCHEMA)
+                    version = 1
+                if version == 1:
+                    for statement in _SNAPSHOT_SCHEMA:
+                        db.execute(statement)
+                    db.execute("PRAGMA user_version=2")
+                elif version != 2:
+                    raise ValueError("unsupported tracked monitoring schema version")
         yield db
 
 

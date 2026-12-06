@@ -33,7 +33,7 @@ from .diagnostics import diagnostic_message, safe_error_payload, safe_text
 from .http import ApiError, Response
 from .ids import resolve_internal_id
 from .models import compact_listing, coordinate_pair, listing_distance_km, offer_state_summary, parse_offer_events
-from . import monitor, tracked_searches
+from . import monitor, tracked_searches, tracked_snapshots
 from .tracked_searches import TrackedQuery
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .search import DetailLevel, MAX_PAGES
@@ -489,6 +489,40 @@ def tracked_search_delete(search_id: str) -> dict:
     return _tracked_call(tracked_searches.delete_search, search_id)
 
 
+def tracked_search_list_snapshots(search_id: str, offset: int = 0, limit: int = 50) -> dict:
+    """List complete tracked snapshots newest first; metadata only."""
+    return _tracked_call(tracked_snapshots.list_snapshots, search_id, offset, limit)
+
+
+def tracked_search_get_snapshot(search_id: str, snapshot_id: str, offset: int = 0, limit: int = 200) -> dict:
+    """Read one immutable tracked snapshot with paginated listings."""
+    return _tracked_call(tracked_snapshots.get_snapshot, search_id, snapshot_id, offset, limit)
+
+
+def tracked_search_compare_snapshots(
+    search_id: str, to_snapshot_id: str, from_snapshot_id: str | None = None,
+    offset: int = 0, limit: int = 200, kinds: list[tracked_snapshots.ChangeKind] | None = None,
+) -> dict:
+    """Compare explicit snapshots; omitted baseline means all target items are new. Filter before pagination."""
+    return _tracked_call(tracked_snapshots.compare_snapshots, search_id, from_snapshot_id,
+                         to_snapshot_id, offset, limit, kinds)
+
+
+def tracked_search_list_checkpoints(search_id: str) -> dict:
+    """List independent consumer checkpoint pointers for this tracked search."""
+    return _tracked_call(tracked_snapshots.list_checkpoints, search_id)
+
+
+def tracked_search_set_checkpoint(search_id: str, name: str, snapshot_id: str) -> dict:
+    """Create or move a checkpoint, including backwards; do so after successful processing."""
+    return _tracked_call(tracked_snapshots.set_checkpoint, search_id, name, snapshot_id)
+
+
+def tracked_search_delete_checkpoint(search_id: str, name: str) -> dict:
+    """Remove a checkpoint and release its retention pin."""
+    return _tracked_call(tracked_snapshots.delete_checkpoint, search_id, name)
+
+
 # --- write tools (only registered with --allow-writes) ---------------------
 
 def set_favorite(item_id: ItemRef, favorited: bool) -> dict:
@@ -730,6 +764,10 @@ _READ_TOOLS = {
     "saved_search_set_checkpoint": set_checkpoint,
     "tracked_search_list": tracked_search_list,
     "tracked_search_get": tracked_search_get,
+    "tracked_search_list_snapshots": tracked_search_list_snapshots,
+    "tracked_search_get_snapshot": tracked_search_get_snapshot,
+    "tracked_search_compare_snapshots": tracked_search_compare_snapshots,
+    "tracked_search_list_checkpoints": tracked_search_list_checkpoints,
 }
 _WRITE_TOOLS = {
     "account_set_favorite": set_favorite,
@@ -748,6 +786,8 @@ _WRITE_TOOLS = {
     "tracked_search_create": tracked_search_create,
     "tracked_search_update": tracked_search_update,
     "tracked_search_delete": tracked_search_delete,
+    "tracked_search_set_checkpoint": tracked_search_set_checkpoint,
+    "tracked_search_delete_checkpoint": tracked_search_delete_checkpoint,
 }
 
 
@@ -799,7 +839,7 @@ def build_server(allow_writes: bool):
                     continue
                 hints = ToolAnnotations(readOnlyHint=False,
                                         destructiveHint=name != "tracked_search_create",
-                                        idempotentHint=name == "tracked_search_update",
+                                        idempotentHint=name in {"tracked_search_update", "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint"},
                                         openWorldHint=False)
             else:
                 hints = ToolAnnotations(readOnlyHint=False, destructiveHint=True,

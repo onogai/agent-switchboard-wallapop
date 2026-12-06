@@ -35,3 +35,21 @@ Manual W2 test: start an isolated HTTP add-on with an empty /data and a test
 MCP token, create a definition, read/list it, disable/re-enable, restart and
 verify persistence; delete it. Repeat with the flag false and verify no
 tracked tools. Do not modify production definitions or native saved searches.
+
+## W3.1 snapshot engine
+
+Schema v2 adds snapshots and checkpoints to the tracked database. W1 public
+pagination remains bounded at 100 pages per call; the internal tracked scanner
+traverses all cursors and merges eligible observations before deduplication.
+Query positions are zero-based. Conflicting known price/currency pairs result
+in null price and price_conflict=true. Metadata list does not load listing JSON.
+
+New MCP tools (all take search_id): list_snapshots (offset, limit), get_snapshot
+(snapshot_id, offset, limit), compare_snapshots (to_snapshot_id, optional
+from_snapshot_id, kinds, offset, limit), list_checkpoints, set_checkpoint
+(name, snapshot_id), delete_checkpoint (name), each prefixed tracked_search_.
+Comparison counts cover all kinds; filtering occurs before item pagination.
+Absent baseline means all target listings are new. Criteria changes do not
+reset history; search_scope_changed flags differing captured query arrays.
+Checkpoint mutations require write access. Retention pins latest and named
+checkpoint snapshots. The periodic worker and automatic cleanup start in W3.2.

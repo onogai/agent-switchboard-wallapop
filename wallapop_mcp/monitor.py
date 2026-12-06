@@ -105,22 +105,11 @@ def scan_saved_searches(client, path: Path, run_id: str, *,
             if page["has_more"]:
                 raise ApiError(f"saved search {sid} exceeded page limit; retry with a higher max_pages_per_search")
             for listing in page["items"]:
-                iid = listing["id"]
-                memberships.setdefault(iid, set()).add(sid)
-                if listing["price"] is not None:
-                    prices.setdefault(iid, set()).add((Decimal(str(listing["price"])), listing["currency"]))
-                current = observations.get(iid)
-                if current is None or (current["price"] is None and listing["price"] is not None):
-                    observations[iid] = listing
+                collect_observation(observations, memberships, prices, listing, sid)
             scans.append({"id": sid, "name": search["name"], "filters": search["filters"],
                           "pages": page["pages_scanned"], "items": len(page["items"])})
 
-        items, conflicts = [], 0
-        for iid, listing in sorted(observations.items()):
-            if len(prices.get(iid, ())) > 1:
-                conflicts += 1
-                listing = dict(listing, price=None, price_conflict=True)
-            items.append(dict(listing, search_ids=sorted(memberships[iid])))
+        items, conflicts = merge_observations(observations, memberships, prices, "search_ids")
 
         db.execute("INSERT INTO snapshots (id, selection, captured_at, searches, items, price_conflicts)"
                    " VALUES (?, ?, ?, ?, ?, ?)",
@@ -149,25 +138,7 @@ def compare_snapshots(path: Path, from_snapshot_id: str, to_snapshot_id: str,
         after = _snapshot(db, to_snapshot_id)
         if before["selection"] != after["selection"]:
             raise ValueError("snapshots have different search selections")
-        old = {item["id"]: item for item in json.loads(before["items"])}
-        new = {item["id"]: item for item in json.loads(after["items"])}
-        changes = []
-        for iid in sorted(old.keys() | new.keys()):
-            previous, current = old.get(iid), new.get(iid)
-            if previous is None:
-                changes.append({"kind": "new", **current})
-            elif current is None:
-                changes.append({"kind": "not_observed", **previous})
-            elif previous != current:
-                kind = "updated"
-                if (previous["price"] is not None and current["price"] is not None
-                        and previous["currency"] == current["currency"]):
-                    p, c = Decimal(str(previous["price"])), Decimal(str(current["price"]))
-                    if c < p:
-                        kind = "price_drop"
-                    elif c > p:
-                        kind = "price_increase"
-                changes.append({**current, "kind": kind, "previous": previous})
+        changes = diff_items(json.loads(before["items"]), json.loads(after["items"]))
         old_scope = {s["id"]: s["filters"] for s in json.loads(before["searches"])}
         new_scope = {s["id"]: s["filters"] for s in json.loads(after["searches"])}
         return {"ok": True, "from_snapshot_id": from_snapshot_id, "to_snapshot_id": to_snapshot_id,
@@ -192,3 +163,47 @@ def set_checkpoint(path: Path, name: str, snapshot_id: str) -> dict:
         db.execute("INSERT INTO checkpoints VALUES (?, ?) ON CONFLICT(name)"
                    " DO UPDATE SET snapshot_id=excluded.snapshot_id", (name, snapshot_id))
         return {"ok": True, "name": name, "snapshot_id": snapshot_id}
+
+
+def diff_items(before_items, after_items):
+    """Shared deterministic net comparison of two complete observations."""
+    old = {item["id"]: item for item in before_items}
+    new = {item["id"]: item for item in after_items}
+    changes = []
+    for iid in sorted(old.keys() | new.keys()):
+        previous, current = old.get(iid), new.get(iid)
+        if previous is None:
+            changes.append({"kind": "new", **current})
+        elif current is None:
+            changes.append({"kind": "not_observed", **previous})
+        elif previous != current:
+            kind = "updated"
+            if (previous["price"] is not None and current["price"] is not None
+                    and previous["currency"] == current["currency"]):
+                p, c = Decimal(str(previous["price"])), Decimal(str(current["price"]))
+                if c < p:
+                    kind = "price_drop"
+                elif c > p:
+                    kind = "price_increase"
+            changes.append({**current, "kind": kind, "previous": previous})
+    return changes
+
+
+def collect_observation(observations, memberships, prices, listing, membership):
+    iid = listing["id"]
+    memberships.setdefault(iid, set()).add(membership)
+    if listing["price"] is not None:
+        prices.setdefault(iid, set()).add((Decimal(str(listing["price"])), listing["currency"]))
+    current = observations.get(iid)
+    if current is None or (current["price"] is None and listing["price"] is not None):
+        observations[iid] = listing
+
+
+def merge_observations(observations, memberships, prices, membership_key):
+    items, conflicts = [], 0
+    for iid, listing in sorted(observations.items()):
+        if len(prices.get(iid, ())) > 1:
+            conflicts += 1
+            listing = dict(listing, price=None, price_conflict=True)
+        items.append(dict(listing, **{membership_key: sorted(memberships[iid])}))
+    return items, conflicts
