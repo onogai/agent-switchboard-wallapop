@@ -64,8 +64,8 @@ def test_global_toggle_and_mcp_contract(tmp_path, monkeypatch):
     assert not (tmp_path / "tracked-searches.sqlite3").exists()
     monkeypatch.setenv("WALLAPOP_TRACKED_MONITOR_ENABLED", "true")
     tools = {t.name: t for t in asyncio.run(mcp_server.build_server(True).list_tools())}
-    assert tools["tracked_search_create"].annotations.openWorldHint is False
-    schema = tools["tracked_search_create"].inputSchema
+    assert tools["tracked_search_create"].annotations.model_dump(by_alias=True)["openWorldHint"] is False
+    schema = tools["tracked_search_create"].input_schema
     assert "queries" in schema["required"]
     created = mcp_server.tracked_search_create("Local", [tracked.TrackedQuery(keywords="laptop")])
     assert created["ok"]
@@ -79,7 +79,7 @@ def test_modified_order(monkeypatch):
     client = Wallapop()
     def request(method, path, params=None):
         calls.append(params)
-        return Response(200, {"data": {"items": []}}, True)
+        return Response(200, {"data": {"items": []}}, True, False)
     monkeypatch.setattr(client, "_request", request)
     assert client.search(order_by="modified")["ok"]
     assert calls[0]["order_by"] == "modified"
