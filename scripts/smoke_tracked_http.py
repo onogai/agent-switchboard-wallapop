@@ -71,11 +71,11 @@ def start(state, token_file, enabled):
            "wallapop-http:test")
 
 
-async def call(client, name, **args):
-    result = await client.call_tool(name, args)
-    assert not result.is_error, name
+async def call(client, tool_name, **args):
+    result = await client.call_tool(tool_name, args)
+    assert not result.is_error, tool_name
     data = result.structured_content or json.loads(result.content[0].text)
-    assert data["ok"], (name, data)
+    assert data["ok"], (tool_name, data)
     return data
 
 
