@@ -48,7 +48,7 @@ def supervise(gateway: list[str]) -> int:
             if stopping:
                 break
             child = subprocess.Popen(command, start_new_session=True)
-            children[child.pid] = name
+            children[child.pid] = (name, child)
             groups.append(child.pid)
         while not stopping:
             # As PID 1 also reap orphaned session children, not just our two
@@ -58,7 +58,8 @@ def supervise(gateway: list[str]) -> int:
             except ChildProcessError:
                 break
             if pid in children:
-                name = children.pop(pid)
+                name, child = children.pop(pid)
+                child.returncode = os.waitstatus_to_exitcode(status)
                 print(f"HTTP supervisor: {name} exited ({os.waitstatus_to_exitcode(status)})",
                       file=sys.stderr, flush=True)
                 break
@@ -72,19 +73,24 @@ def supervise(gateway: list[str]) -> int:
         deadline = time.monotonic() + SHUTDOWN_SECONDS
         while time.monotonic() < deadline:
             try:
-                pid, _ = os.waitpid(-1, os.WNOHANG)
+                pid, status = os.waitpid(-1, os.WNOHANG)
             except ChildProcessError:
                 break
             if pid == 0:
                 time.sleep(0.1)
             else:
-                children.pop(pid, None)
+                entry = children.pop(pid, None)
+                if entry is not None:
+                    entry[1].returncode = os.waitstatus_to_exitcode(status)
         # Also terminate any surviving session descendants in either group.
         for pid in groups:
             _signal_group(pid, signal.SIGKILL)
         while True:
             try:
-                os.waitpid(-1, 0)
+                pid, status = os.waitpid(-1, 0)
+                entry = children.pop(pid, None)
+                if entry is not None:
+                    entry[1].returncode = os.waitstatus_to_exitcode(status)
             except ChildProcessError:
                 break
     return code

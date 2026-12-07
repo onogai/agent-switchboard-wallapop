@@ -1,0 +1,24 @@
+name: Tracked live acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/tracked-searches
+    paths:
+      - scripts/check_tracked_live.py
+      - .github/workflows/tracked-live.yml
+permissions:
+  contents: read
+jobs:
+  full-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e . fastmcp==4.1.4
+      - name: Complete public REST workload and modified MCP/CLI
+        run: python -u scripts/check_tracked_live.py

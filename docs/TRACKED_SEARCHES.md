@@ -92,3 +92,11 @@ autonomous scans without sessions, restart, child failure and disabled mode.
 
 Live workload sizing is separate; run only with a disposable state directory
 and read-only public REST. No production tracked definitions or tasks change.
+
+Live sizing: `python scripts/check_tracked_live.py` (requires the package and
+fastmcp). The 14 query criteria are copied from the current direct laptop task,
+excluding its scanner-owned time filter, projection and page limit. This
+read-only benchmark uses a disposable database, measures every query and HTTP
+attempt, and separately checks the public modified order through MCP and CLI.
+The tracked-live workflow is manual except when its benchmark files change on
+the implementation branch. No production task is executed or edited.
