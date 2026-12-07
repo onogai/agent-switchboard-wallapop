@@ -20,7 +20,7 @@ READ_TOOLS = {
     "saved_search_list_snapshots", "saved_search_get_snapshot", "saved_search_compare_snapshots", "saved_search_list_checkpoints", "saved_search_set_checkpoint",
     "tracked_search_list", "tracked_search_get",
     "tracked_search_list_snapshots", "tracked_search_get_snapshot", "tracked_search_compare_snapshots",
-    "tracked_search_list_checkpoints",
+    "tracked_search_list_checkpoints", "tracked_search_get_subscription",
 }
 WRITE_TOOLS = {
     "account_set_favorite", "message_send", "offer_create", "offer_respond",
@@ -28,6 +28,7 @@ WRITE_TOOLS = {
     "my_listing_mark_sold", "my_listing_pause", "my_listing_delete", "saved_search_create",
     "saved_search_delete", "tracked_search_create", "tracked_search_update", "tracked_search_delete",
     "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint", "tracked_search_scan",
+    "tracked_search_set_subscription", "tracked_search_delete_subscription",
 }
 
 

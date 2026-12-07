@@ -82,6 +82,16 @@ _SNAPSHOT_SCHEMA = (
 )
 
 
+_SUBSCRIPTION_SCHEMA = """
+CREATE TABLE subscriptions (
+    tracked_search_id TEXT PRIMARY KEY REFERENCES tracked_searches(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    event_types TEXT NOT NULL,
+    revision TEXT NOT NULL
+)
+"""
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -97,7 +107,7 @@ def database(path: Path):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version != 2:
+        if version != 3:
             db.execute("PRAGMA journal_mode=WAL")
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -108,8 +118,11 @@ def database(path: Path):
                 if version == 1:
                     for statement in _SNAPSHOT_SCHEMA:
                         db.execute(statement)
-                    db.execute("PRAGMA user_version=2")
-                elif version != 2:
+                    version = 2
+                if version == 2:
+                    db.execute(_SUBSCRIPTION_SCHEMA)
+                    db.execute("PRAGMA user_version=3")
+                elif version != 3:
                     raise ValueError("unsupported tracked monitoring schema version")
         yield db
 
@@ -231,6 +244,10 @@ def update_search(path: Path, search_id: str, *, name: str | None = None,
                 timestamp(datetime.fromisoformat(completion) + timedelta(seconds=changes["interval_seconds"]))
                 if completion else now
             )
+        if row["enabled"] and not is_enabled:
+            # Invalidate any not-yet-dispatched signal even across disable/re-enable.
+            db.execute("UPDATE subscriptions SET revision=? WHERE tracked_search_id=?",
+                       (str(uuid.uuid4()), search_id))
         changes["updated_at"] = now
         assignments = ", ".join(f"{key}=?" for key in changes)
         db.execute(f"UPDATE tracked_searches SET {assignments} WHERE id=?", (*changes.values(), search_id))

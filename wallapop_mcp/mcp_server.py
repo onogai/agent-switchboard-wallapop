@@ -33,7 +33,7 @@ from .diagnostics import diagnostic_message, safe_error_payload, safe_text
 from .http import ApiError, Response
 from .ids import resolve_internal_id
 from .models import compact_listing, coordinate_pair, listing_distance_km, offer_state_summary, parse_offer_events
-from . import monitor, tracked_searches, tracked_snapshots
+from . import monitor, tracked_searches, tracked_snapshots, webhooks
 from .tracked_searches import TrackedQuery
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .search import DetailLevel, MAX_PAGES
@@ -528,6 +528,23 @@ def tracked_search_delete_checkpoint(search_id: str, name: str) -> dict:
     return _tracked_call(tracked_snapshots.delete_checkpoint, search_id, name)
 
 
+def tracked_search_get_subscription(search_id: str) -> dict:
+    """Read whether a wake-up subscription exists and its change filters; never returns the URL."""
+    return _tracked_call(webhooks.get_subscription, search_id)
+
+
+def tracked_search_set_subscription(
+    search_id: str, url: str, event_types: Annotated[list[webhooks.EventType], Field(min_length=1)],
+) -> dict:
+    """Set one trusted HTTP(S) webhook for future matching commits. URL is sensitive; no replay or retries."""
+    return _tracked_call(webhooks.set_subscription, search_id, url, event_types)
+
+
+def tracked_search_delete_subscription(search_id: str) -> dict:
+    """Remove the optional wake-up subscription without changing snapshots or checkpoints."""
+    return _tracked_call(webhooks.delete_subscription, search_id)
+
+
 # --- write tools (only registered with --allow-writes) ---------------------
 
 def set_favorite(item_id: ItemRef, favorited: bool) -> dict:
@@ -773,6 +790,7 @@ _READ_TOOLS = {
     "tracked_search_get_snapshot": tracked_search_get_snapshot,
     "tracked_search_compare_snapshots": tracked_search_compare_snapshots,
     "tracked_search_list_checkpoints": tracked_search_list_checkpoints,
+    "tracked_search_get_subscription": tracked_search_get_subscription,
 }
 _WRITE_TOOLS = {
     "account_set_favorite": set_favorite,
@@ -794,6 +812,8 @@ _WRITE_TOOLS = {
     "tracked_search_scan": tracked_search_scan,
     "tracked_search_set_checkpoint": tracked_search_set_checkpoint,
     "tracked_search_delete_checkpoint": tracked_search_delete_checkpoint,
+    "tracked_search_set_subscription": tracked_search_set_subscription,
+    "tracked_search_delete_subscription": tracked_search_delete_subscription,
 }
 
 
@@ -845,7 +865,7 @@ def build_server(allow_writes: bool):
                     continue
                 hints = ToolAnnotations(readOnlyHint=False,
                                         destructiveHint=name not in {"tracked_search_create", "tracked_search_scan"},
-                                        idempotentHint=name in {"tracked_search_update", "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint", "tracked_search_scan"},
+                                        idempotentHint=name in {"tracked_search_update", "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint", "tracked_search_scan", "tracked_search_set_subscription", "tracked_search_delete_subscription"},
                                         openWorldHint=name == "tracked_search_scan")
             else:
                 hints = ToolAnnotations(readOnlyHint=False, destructiveHint=True,

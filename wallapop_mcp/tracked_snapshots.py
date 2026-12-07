@@ -68,7 +68,8 @@ def _snapshot(db, search_id, snapshot_id):
     return row
 
 
-def publish(path: Path, search_id: str, scan_id: str, queries: list[dict], observation: dict) -> dict | None:
+def publish(path: Path, search_id: str, scan_id: str, queries: list[dict], observation: dict,
+            *, capture_notification: bool = False) -> dict | None:
     """Atomically publish only a still-authorized scan. Return None for stale work."""
     criteria = _canonical(queries)
     items = _canonical(observation["items"])
@@ -78,6 +79,15 @@ def publish(path: Path, search_id: str, scan_id: str, queries: list[dict], obser
         row = db.execute("SELECT * FROM tracked_searches WHERE id=?", (search_id,)).fetchone()
         if row is None or not row["enabled"] or row["active_scan_id"] != scan_id or row["queries"] != criteria:
             return None
+        notification = None
+        if capture_notification:
+            subscription = db.execute("SELECT revision FROM subscriptions WHERE tracked_search_id=?",
+                                      (search_id,)).fetchone()
+            if subscription is not None:
+                previous = db.execute("SELECT id FROM snapshots WHERE tracked_search_id=? "
+                                      "ORDER BY sequence DESC LIMIT 1", (search_id,)).fetchone()
+                notification = {"revision": subscription["revision"],
+                                "previous_id": previous["id"] if previous else None}
         now = tracked.utc_now()
         captured = tracked.timestamp(now)
         due = tracked.timestamp(now + timedelta(seconds=row["interval_seconds"]))
@@ -89,7 +99,10 @@ def publish(path: Path, search_id: str, scan_id: str, queries: list[dict], obser
         )
         db.execute("UPDATE tracked_searches SET last_scan_at=?, last_success_at=?, next_scan_at=?, "
                    "last_error=NULL, active_scan_id=NULL WHERE id=?", (captured, captured, due, search_id))
-        return {"ok": True, **_metadata(_snapshot(db, search_id, scan_id))}
+        result = {"ok": True, **_metadata(_snapshot(db, search_id, scan_id))}
+        if capture_notification:
+            result["_notification"] = notification
+        return result
 
 
 def list_snapshots(path: Path, search_id: str, offset: int = 0, limit: int = 50) -> dict:

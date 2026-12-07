@@ -2,11 +2,11 @@
 
 Tracked definitions are independent of Wallapop accounts. State is in
 `tracked-searches.sqlite3` under `WALLAPOP_CONFIG_DIR` (/data in Docker).
-The first CRUD call initializes the current schema (v2 after W3.1). Native saved searches and
+The first worker/CRUD call initializes the current schema (v3 after W4). Native saved searches and
 account-scoped monitor files are unchanged.
 
 Enabled definitions are marked due now; the HTTP container owns the scanner.
-Webhook delivery is a subsequent stage.
+An optional filtered webhook signals consumers after a successful commit.
 
 | MCP registry name | Arguments |
 |---|---|
@@ -100,3 +100,46 @@ read-only benchmark uses a disposable database, measures every query and HTTP
 attempt, and separately checks the public modified order through MCP and CLI.
 The tracked-live workflow is manual except when its benchmark files change on
 the implementation branch. No production task is executed or edited.
+
+
+## W4: webhook subscriptions
+
+Each search has zero or one subscription. MCP registry tools (with the
+usual Switchboard source prefix externally):
+
+| Tool | Arguments | Result |
+|---|---|---|
+| tracked_search_get_subscription | search_id | configured, event_types |
+| tracked_search_set_subscription | search_id, url, event_types | configured, event_types |
+| tracked_search_delete_subscription | search_id | deleted |
+
+Set replaces the existing URL/filter, requiring a nonempty array drawn from
+new, price_drop, price_increase. Duplicate types are canonicalized. No URL
+is echoed in responses (including status) and no endpoint validation request
+or replay is performed. Set/delete require --allow-writes. Grant set only to
+trusted administrators: arbitrary HTTP(S) private/internal destinations are
+intentionally allowed (SSRF trust boundary). URLs can carry secret path or
+query tokens; they must not contain userinfo, fragments, whitespace or raw
+non-ASCII characters. Keep the data directory and MCP transport/request logs
+private; the URL is persisted in SQLite, not encrypted. Never put secrets in
+tool descriptions or consumer output. No Wallapop credentials are attached.
+
+The worker compares the just-committed snapshot against the immediately
+preceding successful one (empty baseline for the first). One empty POST if
+any selected type matches. No redirect, retry, proxy, response-body processing
+or outbox. HTTP socket timeout 10 seconds (DNS resolution is OS-managed).
+Non-2xx or transport failure only logs safe status; scan and snapshot remain
+successful. The subscription revision is captured at commit, and enabled
+state/revision are rechecked before network I/O; remove, replace or disable
+cancels a not-yet-authorized delivery. In-flight requests can finish.
+Consumer reads the newest snapshot, compares to its checkpoint, and advances
+only after successful processing. Periodic recovery can catch missed wakeups,
+but net comparison cannot reconstruct transient changes that reverted.
+Deleting the tracked search cascades to its subscription. Migration v2 to v3
+adds only the subscriptions table; native monitoring remains untouched.
+
+Manual acceptance: in an isolated HTTP add-on, register a local test receiver
+and new/price_drop filters, create or enable a search, verify one empty POST
+after a successful matching snapshot; inspect latest snapshot/checkpoint via
+MCP. Remove the subscription and request another scan; no delivery. See
+tests/test_webhooks.py for deterministic local HTTP receiver coverage.

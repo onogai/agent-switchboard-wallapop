@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, http, tracked_searches as tracked, tracked_snapshots as snapshots
+from . import config, http, tracked_searches as tracked, tracked_snapshots as snapshots, webhooks
 from .client import Wallapop
 from .http import ApiError
 
@@ -76,13 +76,15 @@ def run_once(path: Path, client, stop: threading.Event) -> bool:
             recorded = tracked.record_failure(path, sid, scan_id, error)
             LOG.warning("tracked scan failed search=%s current=%s error=%s", sid, recorded, error)
         return True
-    result = snapshots.publish(path, sid, scan_id, queries, observation)
+    result = snapshots.publish(path, sid, scan_id, queries, observation, capture_notification=True)
     if result is None:
         LOG.info("tracked scan discarded stale result search=%s", sid)
     else:
         LOG.info("tracked scan complete search=%s pages=%d items=%d conflicts=%d elapsed=%.2fs",
                  sid, sum(d["pages"] for d in result["diagnostics"]), result["unique_items"],
                  result["price_conflicts"], time.monotonic() - started)
+        if not stop.is_set() and result["_notification"] is not None:
+            webhooks.notify(path, sid, scan_id, result["_notification"], stop=stop)
     return True
 
 
