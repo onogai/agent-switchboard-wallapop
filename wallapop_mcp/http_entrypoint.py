@@ -43,7 +43,7 @@ def main() -> int:
         raise ValueError("invalid Wallapop request pacing")
     enabled = tracked_searches.monitor_enabled()
     retention = scanner.retention_days() if enabled else None
-    mcp_server._init(config.CONFIG_DIR, True)
+    mcp_server._init(config.CONFIG_DIR, True, defer_refresh=True)
     mcp = mcp_server.build_server(True)
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0",

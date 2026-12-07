@@ -396,34 +396,45 @@ def test_is_retry_safe_helper():
     assert is_retry_safe("GET", has_body=True) is False
 
 
-def test_concurrent_callers_reserve_one_timeline(monkeypatch):
+def test_foreground_and_scanner_share_transport_timeline(clock, monkeypatch, tmp_path):
     import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import parse_qs, urlsplit
+    from wallapop_mcp import mcp_server, scanner, tracked_searches
+    from wallapop_mcp.client import Wallapop
 
-    barrier = threading.Barrier(3)
-    delays = []
-    # Both callers see the same instant, even while the other sleeps.
-    class Clock:
-        @staticmethod
-        def monotonic():
-            return 100.0
-
-        @staticmethod
-        def sleep(seconds):
-            delays.append(seconds)
-
-    monkeypatch.setattr(http_mod, "time", Clock())
     monkeypatch.setattr(http_mod, "RATE_PACE", 2.0)
-    monkeypatch.setattr(http_mod, "LAST_REQUEST", 0.0)
-    def caller():
-        barrier.wait()
-        http_mod._pace()
+    monkeypatch.setattr(mcp_server, "_client", Wallapop())
+    monkeypatch.setattr(mcp_server._cfg, "CONFIG_DIR", str(tmp_path))
+    path = tmp_path / tracked_searches.DB_FILENAME
+    sid = tracked_searches.create_search(path, "scan", [{"keywords": "scan"}])["id"]
+    foreground_started = threading.Event()
+    release_foreground = threading.Event()
+    calls = []
 
-    threads = [threading.Thread(target=caller) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    barrier.wait()
-    for thread in threads:
-        thread.join(timeout=2)
-        assert not thread.is_alive()
-    assert delays == [2.0]
-    assert http_mod.LAST_REQUEST == 104.0
+    def opener(req, timeout=None):
+        keyword = parse_qs(urlsplit(req.full_url).query)["keywords"][0]
+        calls.append((keyword, clock.monotonic()))
+        if keyword == "foreground":
+            foreground_started.set()
+            assert release_foreground.wait(5)
+        elif len([key for key, _ in calls if key == "scan"]) == 1:
+            raise http_error(503)
+        return FakeResponse(200, b'{"data":{"items":[]},"meta":{"next_page":null}}', "application/json")
+
+    monkeypatch.setattr(http_mod.urllib.request, "urlopen", opener)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        foreground = pool.submit(mcp_server.search, "foreground")
+        try:
+            assert foreground_started.wait(5)
+            scan = pool.submit(scanner.run_once, path, Wallapop(), threading.Event())
+            assert scan.result(timeout=5)
+            before = http_mod.LAST_REQUEST
+            assert mcp_server.tracked_search_get(sid)["ok"]
+            assert http_mod.LAST_REQUEST == before
+        finally:
+            release_foreground.set()
+        assert foreground.result(timeout=5)["ok"]
+    assert [key for key, _ in calls] == ["foreground", "scan", "scan"]
+    assert all(b - a >= 2.0 for (_, a), (_, b) in zip(calls, calls[1:]))
+    assert http_mod.LAST_REQUEST == calls[-1][1] + 2.0

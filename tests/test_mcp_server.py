@@ -318,3 +318,47 @@ def test_mcp_search_radius_serializes_integer_and_filters_exactly(tmp_path, monk
     assert data["items"] == [{"id": "inside"}]
     assert data["diagnostics"]["outside_radius_removed"] == 1
     assert len(urls) == 1
+
+
+@pytest.mark.parametrize("cookie_only", [True, False])
+def test_http_deferred_auth_is_local_until_account_call(tmp_path, monkeypatch, cookie_only):
+    import base64
+    import json
+    from wallapop_mcp import client as client_mod, session as session_mod
+    from wallapop_mcp.http import ApiError
+
+    for name in ("WALLAPOP_ACCESS_TOKEN", "WALLAPOP_REFRESH_TOKEN", "WALLAPOP_BROWSER_SESSION_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    # A real expired JWT claim; never a usable secret.
+    expired = "eyJ9." + base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=") + ".x"
+    if cookie_only:
+        (tmp_path / "session.json").write_text(json.dumps({"__Secure-next-auth.session-token": "fixture"}))
+    else:
+        (tmp_path / "credentials.json").write_text(json.dumps({"access_token": expired, "refresh_token": "fixture"}))
+    attempts = []
+    def fail(*args, **kwargs):
+        attempts.append(1)
+        raise ApiError("fixture refresh unavailable")
+    monkeypatch.setattr(client_mod, "http_request", fail)
+    monkeypatch.setattr(session_mod, "refresh_web_session", fail)
+    mcp_server._init(str(tmp_path), True, defer_refresh=True)
+    assert attempts == []
+    assert mcp_server.session_status()["logged_in"] is (not cookie_only)
+    assert mcp_server.tracked_search_list()["ok"]
+    assert attempts == []
+    with pytest.raises(ApiError, match="fixture refresh unavailable"):
+        mcp_server.unread_count()
+    assert len(attempts) == 1
+    assert mcp_server.tracked_search_list()["ok"]
+    # Recover on the next authorized operation and persist the minted/refreshed token.
+    def recover(method, url, **kwargs):
+        if url.endswith("/api/auth/session"):
+            return 200, {"token": "new-token"}, "application/json"
+        if url.endswith("/access/refresh"):
+            return 200, {"data": {"access_token": "new-token"}}, "application/json"
+        assert url.endswith("/instant-messaging/messages/unread")
+        return 200, {"count": 0}, "application/json"
+    monkeypatch.setattr(client_mod, "http_request", recover)
+    assert mcp_server.unread_count()["ok"]
+    assert mcp_server.session_status()["logged_in"]
+    assert json.loads((tmp_path / "credentials.json").read_text())["access_token"] == "new-token"

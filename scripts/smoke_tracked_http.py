@@ -85,6 +85,7 @@ async def main():
     with tempfile.TemporaryDirectory() as root:
         state = Path(root) / "data"
         state.mkdir(mode=0o700)
+        (state / "session.json").write_text(json.dumps({"__Secure-next-auth.session-token": "fixture-cookie"}))
         key = Path(root) / "mcptoken"
         key.write_text(secrets.token_urlsafe(48))
         key.chmod(0o600)
@@ -117,6 +118,11 @@ async def main():
             start(state, key, "true")
             await ready()
             assert server_process_count() == 1
+            assert not (state / "refresh-attempted").exists()
+            async with client() as a:
+                account = await a.call_tool("message_unread_count", {}, raise_on_error=False)
+                assert account.is_error
+            assert (state / "refresh-attempted").exists()
             docker("exec", NAME, "python", "-c",
                    "import shutil; assert not shutil.which('node') and not shutil.which('supergateway')")
             async with client() as a, client() as b:
@@ -169,10 +175,13 @@ async def main():
                 await blocked
             # A second slow scan ensures shutdown really interrupts collection.
             async with client() as a:
-                interrupt = await call(a, "tracked_search_create", name="shutdown", queries=[{"keywords": "slow"}])
+                interrupt = await call(a, "tracked_search_create", name="shutdown", queries=[{"keywords": "blocked"}])
                 interrupt_id = interrupt["id"]
-            await wait_for(lambda: status(interrupt_id)["active_scan_id"])
+            await wait_for(lambda: (state / "blocked-request").exists())
+            assert status(interrupt_id)["active_scan_id"]
+            stopped_at = time.monotonic()
             docker("stop", "-t", "15", NAME)
+            assert time.monotonic() - stopped_at < 15
             assert docker("inspect", "-f", "{{.State.ExitCode}}", NAME) in ("0", "143")
             assert count(interrupt_id) == 0
             docker("start", NAME)

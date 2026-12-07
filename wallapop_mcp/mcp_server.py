@@ -38,10 +38,11 @@ from .tracked_searches import TrackedQuery
 from .photo_inputs import MAX_PHOTOS, OpenAIFile, download_photo
 from .search import DetailLevel, MAX_PAGES
 from .session import build_client
-from .tokens import user_hash_of
+from .tokens import refresh_if_expired, user_hash_of
 
 _client: Optional[Wallapop] = None
 _allow_writes = False
+_defer_refresh = False
 _lock = threading.Lock()  # the client is not designed for concurrent use
 
 Tab = Literal["ongoing", "finished"]
@@ -68,19 +69,20 @@ def _configure_session(session_path: Optional[str]) -> None:
         _cfg.SESSION_PATH = session_path
 
 
-def _build_client() -> Wallapop:
+def _build_client(*, defer_refresh: bool = False) -> Wallapop:
     token = os.environ.get("WALLAPOP_ACCESS_TOKEN")
     if token and not os.environ.get("WALLAPOP_BROWSER_SESSION_TOKEN"):
         return Wallapop(token=token, refresh_token=os.environ.get("WALLAPOP_REFRESH_TOKEN"))
-    client, _ = build_client(required=False)  # public client when no session
+    client, _ = build_client(required=False, refresh=not defer_refresh)  # public client when no session
     return client
 
 
-def _init(session_path: Optional[str], allow_writes: bool) -> None:
-    global _client, _allow_writes
+def _init(session_path: Optional[str], allow_writes: bool, *, defer_refresh: bool = False) -> None:
+    global _client, _allow_writes, _defer_refresh
     _allow_writes = allow_writes
+    _defer_refresh = defer_refresh
     _configure_session(session_path)
-    _client = _build_client()
+    _client = _build_client(defer_refresh=defer_refresh)
 
 
 def _c() -> Wallapop:
@@ -126,6 +128,15 @@ def _known_error(exc: ValueError | ApiError) -> dict:
 
 
 def _require_session() -> None:
+    if _defer_refresh:
+        # HTTP startup is local-only. Serialize refresh with all foreground
+        # operations; the separate scanner client never needs this lock.
+        with _lock:
+            client = _c()
+            if not client.token and client.web_cookies:
+                client.refresh_web()
+            elif client.token:
+                refresh_if_expired(client)
     if not getattr(_client, "token", None):
         raise RuntimeError(
             "this operation needs a session: set WALLAPOP_ACCESS_TOKEN or start with --session"

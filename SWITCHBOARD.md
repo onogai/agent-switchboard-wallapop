@@ -20,7 +20,10 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only \
 
 Use an existing Wallapop session in data/ or the native CLI login with
 WALLAPOP_CONFIG_DIR pointed there. The HTTP server loads Wallapop credentials
-at startup and persists its own token refreshes. Stop the container before
+at startup without network calls. It refreshes or mints access tokens only
+when an account operation needs them, and persists the resulting credentials.
+A browser-cookie-only session has logged_in=false until a token is minted;
+a refresh failure does not stop anonymous scans. Stop the container before
 external CLI login/logout or session-file replacement, then start it again;
 opening a new MCP session does not reload credentials. Recreate the container
 if credential environment variables change. HTTP clients send Authorization:
