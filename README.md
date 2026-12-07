@@ -12,7 +12,7 @@
   <a href="https://pypi.org/project/wallapop-mcp/"><img alt="PyPI" src="https://img.shields.io/pypi/v/wallapop-mcp?color=13C1AC"></a>
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%E2%80%933.14-3776AB?logo=python&logoColor=white">
   <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio-16181D">
-  <img alt="Tools" src="https://img.shields.io/badge/tools-30-13C1AC">
+  <img alt="Tools" src="https://img.shields.io/badge/tools-51-13C1AC">
   <a href="https://github.com/figurophobia/wallapop-mcp/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://github.com/figurophobia/vinted-mcp"><img alt="Sibling: vinted-mcp" src="https://img.shields.io/badge/sibling-vinted--mcp-09B1BA"></a>
 </p>
@@ -30,7 +30,7 @@ One codebase, three interfaces:
 
 | | What | Entry point |
 |---|---|---|
-| **MCP server** | 30 tools over stdio for any MCP client; writes hidden unless you opt in | `wallapop-mcp` |
+| **MCP server** | 51 tools over stdio for any MCP client; writes hidden unless you opt in | `wallapop-mcp` |
 | ⌨ **CLI** | Search, deals, offers, chat, alerts and listing management from the terminal | `wallapop` |
 | **Python library** | Typed client the other two are built on | `import wallapop_mcp` |
 
@@ -127,16 +127,16 @@ OpenCode (`~/.config/opencode/opencode.json`):
 | `WALLAPOP_ACCESS_TOKEN` / `WALLAPOP_REFRESH_TOKEN` | Use these tokens instead of a session file |
 
 Reads (search, item details, sellers, categories) work **without an account**. Inbox, offers,
-favorites, purchases/sales, saved searches and every write need a session.
+favorites, purchases/sales, native saved searches and marketplace writes need a session. Local tracked searches do not.
 
 ## MCP tools
 
-36 tools, grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
+51 tools with tracked monitoring enabled (36 otherwise), grouped by domain prefix. Required arguments are listed; everything else is optional. Item arguments accept an internal id,
 a web slug or a full URL.
 
 Ordinary `item_search` now returns a structured page result. Use `max_distance_km` with explicit coordinates for upstream and local radius checks; use `next_cursor` with unchanged filters to continue. See [Search contract and migration](docs/SEARCH.md). Native saved searches and snapshots retain their existing contract.
 
-#### Read and local monitoring (23)
+#### Existing read and local monitoring (23)
 
 | Tool | Required args | What it does |
 |---|---|---|
@@ -164,7 +164,7 @@ Ordinary `item_search` now returns a structured page result. Use `max_distance_k
 | `saved_search_set_checkpoint` | `name`, `snapshot_id` | Explicitly move a local pointer |
 | `saved_search_check` | `keywords` | Check whether a search with exactly these filters is saved; returns its id or null |
 
-#### Write (13)
+#### Existing write tools (13)
 
 | Tool | Required args | What it does |
 |---|---|---|
@@ -181,6 +181,35 @@ Ordinary `item_search` now returns a structured page result. Use `max_distance_k
 | `my_listing_delete` | `item_id` | Permanently delete an owned listing |
 | `saved_search_create` | `keywords` | Save a search (alert) so Wallapop notifies new matching listings |
 | `saved_search_delete` | `search_id` | Delete a saved search by id |
+#### Local tracked monitoring (15)
+
+The HTTP add-on owns a singleton autonomous scanner. Native stdio exposes
+the management tools but does not start the worker. Set
+`WALLAPOP_TRACKED_MONITOR_ENABLED=false` to hide these tools and skip the
+scanner/supervisor entirely. No account login is needed. The eight tracked
+mutations require `--allow-writes`.
+
+| Tool | Required args | What it does |
+|---|---|---|
+| `tracked_search_list` | — | List definitions and scheduling status |
+| `tracked_search_get` | `search_id` | Read a definition including queries |
+| `tracked_search_list_snapshots` | `search_id` | Paginated snapshot metadata |
+| `tracked_search_get_snapshot` | `search_id`, `snapshot_id` | Paginated observation |
+| `tracked_search_compare_snapshots` | `search_id`, `to_snapshot_id` | Net diff from optional baseline, filtered by kinds |
+| `tracked_search_list_checkpoints` | `search_id` | Consumer pointers |
+| `tracked_search_get_subscription` | `search_id` | Webhook status and filters, no URL |
+| `tracked_search_create` | `name`, `queries` | Create local definition |
+| `tracked_search_update` | `search_id` | Patch definition |
+| `tracked_search_delete` | `search_id` | Delete definition and local dependent history |
+| `tracked_search_scan` | `search_id` | Queue immediate scan |
+| `tracked_search_set_checkpoint` | `search_id`, `name`, `snapshot_id` | Move consumer pointer |
+| `tracked_search_delete_checkpoint` | `search_id`, `name` | Remove pointer |
+| `tracked_search_set_subscription` | `search_id`, `url`, `event_types` | Configure trusted HTTP(S) wake-up destination |
+| `tracked_search_delete_subscription` | `search_id` | Remove subscription |
+
+See [tracked search contracts and deployment](docs/TRACKED_SEARCHES.md) for
+configuration, retention, secret handling and webhook delivery semantics.
+
 Names match [vinted-mcp](https://github.com/figurophobia/vinted-mcp) wherever the concept is the same, so an
 agent can drive both marketplaces with the same vocabulary. Agent flows (buy & negotiate, sell) are described
 step by step in [AGENTS.md](https://github.com/figurophobia/wallapop-mcp/blob/main/AGENTS.md).
@@ -201,7 +230,7 @@ wallapop alert save "switch 2" --max-price 300 | alert check "switch 2" --max-pr
 ```
 
 Geography: `--city` takes cities, regions (`galicia`, `andalucia`, …) and countries (`italia`, `portugal`,
-`francia`, …), or use `--lat/--lon`. Orders: `relevance`, `newest`, `price_asc`, `price_desc`, `closest`.
+`francia`, …), or use `--lat/--lon`. Orders: `relevance`, `newest`, `price_asc`, `price_desc`, `closest`, `modified` (not a strict modification-time order).
 Conditions: `un_opened`, `in_box`, `new`, `as_good_as_new`, `good`, `fair`, `has_given_it_all`.
 </details>
 

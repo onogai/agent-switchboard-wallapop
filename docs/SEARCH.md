@@ -1,5 +1,7 @@
 # Ordinary search API
 
+The ordinary search order `modified` is accepted upstream (MCP and CLI `--order modified`), but is not a strict modified_at order or a reliable incremental change cursor.
+
 Applies to Python `Wallapop.search` and MCP `item_search` only. Native saved searches, monitoring and account operations are unchanged.
 
 ## Input and pagination

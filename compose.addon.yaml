@@ -8,6 +8,10 @@ services:
     environment:
       HOME: /tmp
       WALLAPOP_CONFIG_DIR: /data
+      WALLAPOP_TRACKED_MONITOR_ENABLED: "${WALLAPOP_TRACKED_MONITOR_ENABLED:-true}"
+      WALLAPOP_TRACKED_SCAN_PACE: "${WALLAPOP_TRACKED_SCAN_PACE:-2}"
+      WALLAPOP_TRACKED_RETENTION_DAYS: "${WALLAPOP_TRACKED_RETENTION_DAYS:-30}"
+    stop_grace_period: 15s
     volumes:
       - "${SWITCHBOARD_ADDON_STATE:?}/data:/data"
       - "${SWITCHBOARD_ADDON_STATE:?}/secrets/mcptoken:/run/secrets/mcptoken:ro"

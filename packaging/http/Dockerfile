@@ -14,4 +14,5 @@ COPY pyproject.toml README.md LICENSE /src/
 COPY wallapop_mcp /src/wallapop_mcp
 RUN pip install --no-cache-dir /src
 EXPOSE 8768
+ENTRYPOINT ["python", "-m", "wallapop_mcp.http_entrypoint"]
 CMD ["supergateway", "--stdio", "wallapop-mcp --allow-writes --session /data", "--outputTransport", "streamableHttp", "--stateful", "--sessionTimeout", "120000", "--host", "0.0.0.0", "--port", "8768", "--streamableHttpPath", "/mcp", "--apiKeyFile", "/run/secrets/mcptoken"]

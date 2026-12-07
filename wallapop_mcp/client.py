@@ -35,8 +35,8 @@ from .diagnostics import diagnostic_message, safe_error_payload
 from .http import ApiError, NotSentError, Response, eprint, http_request, http_request_raw
 from .models import Item, compact_listing, coordinate_pair, deep_find, extract_items, first, listing_distance_km, normalize_item
 from .search import (
-    CATEGORY_CACHE_TTL, CONDITIONS, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
-    finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor,
+    CATEGORY_CACHE_TTL, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
+    finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor, validate_search_criteria,
 )
 from .tokens import user_hash_of
 
@@ -382,36 +382,58 @@ class Wallapop:
         if not finite_number(delay) or delay < 0:
             raise ValueError("delay must be finite and non-negative")
         cursor = validate_cursor(next_cursor)
-        if latitude is None and longitude is None:
-            center = None
-        elif finite_number(latitude) and finite_number(longitude):
-            center = coordinate_pair(latitude, longitude)
-            if center is None:
-                raise ValueError("invalid geographic coordinates")
-        else:
-            raise ValueError("latitude and longitude must be supplied together")
-        if max_distance_km is not None:
-            if not finite_number(max_distance_km) or max_distance_km <= 0 or center is None:
-                raise ValueError("max_distance_km must be finite and positive and requires coordinates")
-        for value in (min_price, max_price):
-            if value is not None and (not finite_number(value) or value < 0):
-                raise ValueError("prices must be finite and non-negative")
-        if min_price is not None and max_price is not None and min_price > max_price:
-            raise ValueError("min_price must not exceed max_price")
+        params, center = self._prepare_search(
+            keywords=keywords, category_id=category_id, subcategory_ids=subcategory_ids,
+            order_by=order_by, latitude=latitude, longitude=longitude, conditions=conditions,
+            min_price=min_price, max_price=max_price, ship_only=ship_only,
+            max_distance_km=max_distance_km, time_filter=time_filter,
+        )
+
+        items: list[dict] = []
+        seen_ids: set[str] = set()
+        diagnostics = {"duplicates_removed": 0, "outside_radius_removed": 0, "unknown_location_removed": 0}
+        scanned = 0
+        for raw_items, cursor in self._search_pages(params, cursor=cursor, pages=pages, delay=delay):
+            scanned += 1
+            for raw in raw_items:
+                if raw["id"] in seen_ids:
+                    diagnostics["duplicates_removed"] += 1
+                    continue
+                seen_ids.add(raw["id"])
+                record = normalize_search_item(raw, center)
+                distance = record["distance_km"]
+                if max_distance_km is not None:
+                    if distance is None:
+                        diagnostics["unknown_location_removed"] += 1
+                        continue
+                    if distance > max_distance_km:
+                        diagnostics["outside_radius_removed"] += 1
+                        continue
+                if distance is not None:
+                    record["distance_km"] = round(distance, 2)
+                items.append(project(record, selected))
+        logging.getLogger(__name__).debug(
+            "ordinary search: logical_search_requests=%d unique_returned=%d elapsed_seconds=%.3f diagnostics=%s",
+            scanned, len(items), time.monotonic() - started, diagnostics,
+        )
+        return {"ok": True, "items": items, "count": len(items), "pages_scanned": scanned,
+                "has_more": cursor is not None, "next_cursor": cursor, "diagnostics": diagnostics}
+
+    def _prepare_search(self, *, keywords=None, category_id=None, subcategory_ids=None,
+                        order_by=None, latitude=None, longitude=None, conditions=None,
+                        min_price=None, max_price=None, ship_only=False,
+                        max_distance_km=None, time_filter=None):
+        """Shared validation and REST parameter construction for ordinary and tracked search."""
+        center = validate_search_criteria(
+            keywords=keywords, category_id=category_id, subcategory_ids=subcategory_ids,
+            latitude=latitude, longitude=longitude, conditions=conditions,
+            min_price=min_price, max_price=max_price, ship_only=ship_only,
+            max_distance_km=max_distance_km,
+        )
         if order_by is not None and order_by not in ORDERS:
             raise ValueError("unsupported order_by")
         if time_filter is not None and time_filter != "today":
             raise ValueError("time_filter must be today")
-        if type(ship_only) is not bool:
-            raise ValueError("ship_only must be a boolean")
-        if conditions is not None and (not isinstance(conditions, list) or not conditions
-                                       or any(c not in CONDITIONS for c in conditions)):
-            raise ValueError("conditions must be a non-empty array of supported values")
-        if category_id is not None and not positive_id(category_id):
-            raise ValueError("category_id must be a positive integer")
-        if subcategory_ids is not None and (not isinstance(subcategory_ids, list) or not subcategory_ids
-                                            or not all(positive_id(i) for i in subcategory_ids)):
-            raise ValueError("subcategory_ids must be a non-empty array of positive integers")
         if category_id is not None or subcategory_ids is not None:
             category_id = self._resolve_search_category(category_id, subcategory_ids or [])
 
@@ -435,12 +457,13 @@ class Wallapop:
         }
         params.update({key: value for key, value in optional.items() if value is not None})
 
-        items: list[dict] = []
-        seen_ids: set[str] = set()
+        return params, center
+
+    def _search_pages(self, params, *, cursor=None, pages=None, delay=0.0):
+        """Yield raw validated pages before deduplication; None means complete traversal."""
         seen_cursors = {cursor} if cursor is not None else set()
-        diagnostics = {"duplicates_removed": 0, "outside_radius_removed": 0, "unknown_location_removed": 0}
         scanned = 0
-        for index in range(pages):
+        while pages is None or scanned < pages:
             query = dict(params)
             if cursor is not None:
                 query["next_page"] = cursor
@@ -454,33 +477,11 @@ class Wallapop:
                 if cursor in seen_cursors:
                     raise ApiError("search response contains repeated continuation cursor")
                 seen_cursors.add(cursor)
-            for raw in raw_items:
-                if raw["id"] in seen_ids:
-                    diagnostics["duplicates_removed"] += 1
-                    continue
-                seen_ids.add(raw["id"])
-                record = normalize_search_item(raw, center)
-                distance = record["distance_km"]
-                if max_distance_km is not None:
-                    if distance is None:
-                        diagnostics["unknown_location_removed"] += 1
-                        continue
-                    if distance > max_distance_km:
-                        diagnostics["outside_radius_removed"] += 1
-                        continue
-                if distance is not None:
-                    record["distance_km"] = round(distance, 2)
-                items.append(project(record, selected))
+            yield raw_items, cursor
             if cursor is None:
                 break
-            if delay > 0 and index + 1 < pages:
+            if delay > 0 and (pages is None or scanned < pages):
                 time.sleep(delay + random.uniform(0, 0.5))
-        logging.getLogger(__name__).debug(
-            "ordinary search: logical_search_requests=%d unique_returned=%d elapsed_seconds=%.3f diagnostics=%s",
-            scanned, len(items), time.monotonic() - started, diagnostics,
-        )
-        return {"ok": True, "items": items, "count": len(items), "pages_scanned": scanned,
-                "has_more": cursor is not None, "next_cursor": cursor, "diagnostics": diagnostics}
 
     def _resolve_search_category(self, category_id: Optional[int], subcategory_ids: list[int]) -> int:
         now = time.monotonic()

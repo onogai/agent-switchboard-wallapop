@@ -34,3 +34,6 @@ jobs:
           done
           expected="$(docker exec wallapop-http-test python -c 'import json; from wallapop_mcp.mcp_server import _READ_TOOLS, _WRITE_TOOLS; print(json.dumps(list(_READ_TOOLS) + list(_WRITE_TOOLS)))')"
           python scripts/smoke_http.py http://127.0.0.1:18768/mcp "$state/mcptoken" "$expected"
+
+      - name: Validate autonomous tracked scanner lifecycle (offline REST fixture)
+        run: python scripts/smoke_tracked_http.py

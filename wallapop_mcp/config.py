@@ -162,6 +162,7 @@ ORDER_ALIASES = {
     "price_desc": "price_high_to_low",
     "price_high_to_low": "price_high_to_low",
     "closest": "closest",
+    "modified": "modified",
 }
 
 
