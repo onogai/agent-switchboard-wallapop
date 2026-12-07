@@ -14,7 +14,7 @@ def request(self, method, path, params=None, **kwargs):
         return Response(200, {"data": {"items": []}, "meta": {"next_page": "p2"}}, True, False)
     assert params["next_page"] == "p2"
     return Response(200, {"data": {"items": [
-        {"id": "test-item", "title": "Fixture", "price": {"amount": 100, "currency": "EUR"}}
+        {"id": "changed-item" if params["keywords"] == "changed" else "test-item", "title": "Fixture", "price": {"amount": 100, "currency": "EUR"}}
     ]}, "meta": {"next_page": None}}, True, False)
 
 

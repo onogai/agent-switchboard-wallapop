@@ -105,3 +105,49 @@ def test_stale_scan_cannot_publish(tmp_path):
     assert snapshots.list_snapshots(path, sid)["total"] == 0
     assert publish(path, sid, "fresh", [])["unique_items"] == 0
     assert tracked.get_search(path, sid)["last_success_at"]
+
+
+def test_exact_fractional_radius_before_rounding_and_dedup(monkeypatch):
+    import math
+    radius = 10.501
+    def at_distance(i, km, price=100):
+        return {"id": i, "price": {"amount": price, "currency": "EUR"},
+                "location": {"latitude": math.degrees(km / 6371.0088), "longitude": 0.0}}
+    client, calls = client_pages(monkeypatch, [
+        ([at_distance("a", radius + .001, 999), at_distance("outside", radius + .001),
+          {"id": "unknown"}], "p2"),
+        ([at_distance("a", radius - .001), at_distance("inside", radius - .002)], None),
+    ])
+    result = snapshots.collect(client, [{"latitude": 0.0, "longitude": 0.0, "max_distance_km": radius}])
+    assert len(calls) == 2
+    assert all(type(p["distance_in_km"]) is int and p["distance_in_km"] == 11 for p in calls)
+    assert [(i["id"], i["price"]) for i in result["items"]] == [("a", 100), ("inside", 100)]
+    assert result["price_conflicts"] == 0
+    assert result["diagnostics"][0]["outside_radius"] == 2
+    assert result["diagnostics"][0]["unknown_location"] == 1
+
+
+def test_reappearance_currency_conflict_and_backward_checkpoint(tmp_path):
+    path = tmp_path / "tracked.sqlite3"
+    sid = tracked.create_search(path, "A", [{"keywords": "a"}])["id"]
+    def ambiguous(i):
+        return dict(item(i, None), price_conflict=True)
+    before = [item("return", 100), item("currency", 100), item("ambiguous", 100),
+              ambiguous("resolved"), item("up", 100), item("same", 100)]
+    middle = [item("currency", 90, "USD"), ambiguous("ambiguous"),
+              item("resolved", 80), item("up", 120), item("same", 100)]
+    publish(path, sid, "first", before)
+    publish(path, sid, "second", middle)
+    diff = snapshots.compare_snapshots(path, sid, "first", "second")
+    assert {i["id"]: i["kind"] for i in diff["items"]} == {
+        "return": "not_observed", "currency": "updated", "ambiguous": "updated",
+        "resolved": "updated", "up": "price_increase",
+    }
+    publish(path, sid, "third", middle + [item("return", 100)])
+    assert [(i["id"], i["kind"]) for i in snapshots.compare_snapshots(
+        path, sid, "second", "third")["items"]] == [("return", "new")]
+    assert snapshots.compare_snapshots(path, sid, "first", "third")["counts"]["new"] == 0
+    snapshots.set_checkpoint(path, sid, "consumer", "third")
+    snapshots.set_checkpoint(path, sid, "consumer", "first")
+    assert snapshots.list_checkpoints(path, sid)["checkpoints"] == [
+        {"name": "consumer", "snapshot_id": "first"}]

@@ -88,7 +88,9 @@ Offline deployment acceptance: build the real image as wallapop-http:test
 and run scripts/smoke_tracked_http.py with Docker and fastmcp installed.
 This uses a temporary state directory and test-only mounted REST fixture,
 not real Wallapop data. It checks concurrent MCP sessions, successful
-autonomous scans without sessions, restart, child failure and disabled mode.
+autonomous scans without sessions, restart, child failure and disabled mode, plus an actual post-commit HTTP
+webhook registered via MCP, no signal for unchanged/removed subscriptions,
+and a consumer checkpoint diff across missed signals.
 
 Live workload sizing is separate; run only with a disposable state directory
 and read-only public REST. No production tracked definitions or tasks change.
