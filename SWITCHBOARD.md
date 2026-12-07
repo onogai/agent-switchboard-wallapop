@@ -19,8 +19,12 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only \
 ```
 
 Use an existing Wallapop session in data/ or the native CLI login with
-WALLAPOP_CONFIG_DIR pointed there. HTTP clients send Authorization: Bearer
-with the separate MCP token. Do not expose a write-enabled MCP publicly.
+WALLAPOP_CONFIG_DIR pointed there. The HTTP server loads Wallapop credentials
+at startup and persists its own token refreshes. Stop the container before
+external CLI login/logout or session-file replacement, then start it again;
+opening a new MCP session does not reload credentials. Recreate the container
+if credential environment variables change. HTTP clients send Authorization:
+Bearer with the separate MCP token. Do not expose a write-enabled MCP publicly.
 
 ## Switchboard
 
@@ -72,7 +76,7 @@ The local history is account-scoped in the existing persistent `/data` mount. Be
 python -m wallapop_mcp.benchmark_monitor
 ```
 
-Use `--second-scan` for a second fresh scan. Gateway tool calls have a 60-second deadline in current Switchboard Core; compare full-scan wall time with that deadline, including session initialization overhead. For larger search sets, use explicit search_ids and stable per-selection run IDs, or raise the upstream deadline after measuring. Do not change the monitoring rule until the live scan is validated.
+Use `--second-scan` for a second fresh scan. Gateway tool calls have a 60-second deadline in current Switchboard Core; compare full-scan wall time with that deadline, including shared REST pacing and concurrent scanner activity. For larger search sets, use explicit search_ids and stable per-selection run IDs, or raise the upstream deadline after measuring. Do not change the monitoring rule until the live scan is validated.
 
 
 ## Local tracked searches

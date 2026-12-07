@@ -39,7 +39,7 @@ repo in `~/.config/wallapop-mcp/`). Create one with the CLI:
 **`--cookies-file`** or set **`WALLAPOP_ACCESS_TOKEN`** (+ optional
 `WALLAPOP_REFRESH_TOKEN`). The MCP server takes `--session <dir|file>` (default
 `~/.config/wallapop-mcp`, or `WALLAPOP_CONFIG_DIR`) or the same env var; writes need `--allow-writes`.
-Check state with no network: `wallapop session` / the `account_status` tool.
+Check state with no network: `wallapop session` / the `account_status` tool. For the HTTP add-on, stop it before external login/logout or session-file replacement and start it again afterward; new MCP sessions do not reload credentials. See [HTTP deployment](SWITCHBOARD.md).
 
 ## Flow A — buy & negotiate
 
