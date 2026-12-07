@@ -1,12 +1,12 @@
-# Local tracked searches — W2
+# Local tracked searches
 
 Tracked definitions are independent of Wallapop accounts. State is in
 `tracked-searches.sqlite3` under `WALLAPOP_CONFIG_DIR` (/data in Docker).
 The first CRUD call initializes the current schema (v2 after W3.1). Native saved searches and
 account-scoped monitor files are unchanged.
 
-W2 exposes definition management only: no worker, snapshots, or webhook
-delivery until subsequent stages. Enabled definitions are marked due now.
+Enabled definitions are marked due now; the HTTP container owns the scanner.
+Webhook delivery is a subsequent stage.
 
 | MCP registry name | Arguments |
 |---|---|
@@ -28,8 +28,8 @@ require --allow-writes. Deletion destroys local state, not marketplace data.
 
 Global `WALLAPOP_TRACKED_MONITOR_ENABLED` defaults to true for this release;
 false hides all tracked tools and leaves the database untouched. Restart to
-apply changes. W3 will conditionally launch the scanner/supervisor using the
-same setting. No Core changes are required.
+apply changes. The HTTP entrypoint starts one scanner and supervises it with
+Supergateway; when false it execs Supergateway directly. No Core changes are required.
 
 Manual W2 test: start an isolated HTTP add-on with an empty /data and a test
 MCP token, create a definition, read/list it, disable/re-enable, restart and
@@ -69,4 +69,26 @@ Retention runs at startup and hourly, including for disabled definitions.
 Scanner REST request starts (including retries) use the existing process-local
 rate limiter, configured by WALLAPOP_TRACKED_SCAN_PACE (default 2 seconds).
 WALLAPOP_TRACKED_RETENTION_DAYS defaults to 30. Both are global settings.
-The container wiring and deployed acceptance follow in W3.3.
+The container integration is described below.
+
+
+## HTTP deployment and acceptance (W3.3)
+
+The HTTP image entrypoint supervises the existing authenticated Supergateway
+and one independent scanner. Neither CLI nor native stdio MCP starts a worker.
+The worker uses an OS-held lock in /data; an unexpected worker or gateway exit
+terminates the container with nonzero status so the existing Docker restart
+policy applies. SIGTERM is forwarded to both process groups with bounded
+shutdown; an interrupted scan is retried after restart. With the global flag
+false there is no supervisor or scanner and the tracked state is not opened.
+Compose exposes the three settings documented above; changing them requires
+container recreation/restart with the new environment.
+
+Offline deployment acceptance: build the real image as wallapop-http:test
+and run scripts/smoke_tracked_http.py with Docker and fastmcp installed.
+This uses a temporary state directory and test-only mounted REST fixture,
+not real Wallapop data. It checks concurrent MCP sessions, successful
+autonomous scans without sessions, restart, child failure and disabled mode.
+
+Live workload sizing is separate; run only with a disposable state directory
+and read-only public REST. No production tracked definitions or tasks change.
