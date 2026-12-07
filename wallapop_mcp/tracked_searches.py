@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .search import validate_search_criteria
 
+DB_FILENAME = "tracked-searches.sqlite3"
 DEFAULT_INTERVAL = 21600
 MIN_INTERVAL = 60
 

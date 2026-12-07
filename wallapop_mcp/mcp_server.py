@@ -448,7 +448,7 @@ def _tracked_call(fn, *args, **kwargs) -> dict:
     try:
         if not tracked_searches.monitor_enabled():
             raise ValueError("tracked monitoring is disabled")
-        return fn(Path(_cfg.CONFIG_DIR) / "tracked-searches.sqlite3", *args, **kwargs)
+        return fn(Path(_cfg.CONFIG_DIR) / tracked_searches.DB_FILENAME, *args, **kwargs)
     except ValueError as exc:
         return _known_error(exc)
     except sqlite3.Error:

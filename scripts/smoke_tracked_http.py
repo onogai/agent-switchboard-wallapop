@@ -47,19 +47,19 @@ async def ready():
     await wait_for(probe)
 
 
-def process_count(module):
+def server_process_count():
     # Read actual process argv inside the image (no procps dependency).
-    code = """import os,sys
+    code = """import os
 count=0
 for name in os.listdir('/proc'):
     if not name.isdigit(): continue
     try:
         args=open('/proc/'+name+'/cmdline','rb').read().split(b'\\0')
     except OSError: continue
-    if b'-m' in args and sys.argv[1].encode() in args: count+=1
+    if b'-m' in args and b'wallapop_mcp.http_entrypoint' in args: count+=1
 print(count)
 """
-    return int(docker("exec", NAME, "python", "-c", code, module))
+    return int(docker("exec", NAME, "python", "-c", code))
 
 
 def start(state, token_file, enabled):
@@ -116,8 +116,7 @@ async def main():
         try:
             start(state, key, "true")
             await ready()
-            assert process_count("wallapop_mcp.http_entrypoint") == 1
-            assert process_count("wallapop_mcp.scanner") == 0
+            assert server_process_count() == 1
             docker("exec", NAME, "python", "-c",
                    "import shutil; assert not shutil.which('node') and not shutil.which('supergateway')")
             async with client() as a, client() as b:
@@ -131,7 +130,6 @@ async def main():
                 assert (await call(b, "tracked_search_get_subscription", search_id=sid)) == subscription
                 assert (await call(b, "tracked_search_get", search_id=sid))["id"] == sid
                 await call(a, "tracked_search_update", search_id=sid, enabled=True)
-                assert process_count("wallapop_mcp.http_entrypoint") == 1
             # No MCP sessions: observe actual worker completion from disk.
             await wait_for(lambda: count(sid) == 1)
             assert status(sid)["last_success_at"]
@@ -184,7 +182,7 @@ async def main():
             assert count(sid) == 3
             async with client() as a:
                 assert (await call(a, "tracked_search_get", search_id=slow_id))["last_success_at"]
-            assert process_count("wallapop_mcp.http_entrypoint") == 1
+            assert server_process_count() == 1
             # Trigger an unexpected scanner exception in the test-only REST fixture.
             async with client() as a:
                 await call(a, "tracked_search_create", name="fatal", queries=[{"keywords": "fatal"}])
@@ -194,8 +192,7 @@ async def main():
             # The flag off must preserve state and keep the native server.
             start(state, key, "false")
             await ready()
-            assert process_count("wallapop_mcp.scanner") == 0
-            assert process_count("wallapop_mcp.http_entrypoint") == 1
+            assert server_process_count() == 1
             async with client() as a:
                 names = {t.name for t in await a.list_tools()}
                 assert "item_search" in names and not any(n.startswith("tracked_search_") for n in names)

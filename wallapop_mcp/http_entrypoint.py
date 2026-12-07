@@ -20,9 +20,6 @@ SCANNER_JOIN_SECONDS = 5
 
 def bearer_app(app, token: bytes):
     """Authenticate HTTP requests before the SDK sees them; leave lifespan intact."""
-    if not token:
-        raise ValueError("empty MCP bearer token")
-
     async def authenticated(scope, receive, send):
         if scope["type"] == "http":
             values = [value for name, value in scope["headers"] if name == b"authorization"]
@@ -63,18 +60,16 @@ def main() -> int:
 
         def worker():
             try:
-                scanner.run_locked(Path(config.CONFIG_DIR) / "tracked-searches.sqlite3",
+                scanner.run_locked(Path(config.CONFIG_DIR) / tracked_searches.DB_FILENAME,
                                    stop, retention)
+                if stop.is_set():
+                    return
             except BaseException:
                 # Avoid logging exception bodies from upstream or user data.
-                LOG.error("tracked scanner exited unexpectedly")
-                failed.set()
-                server.should_exit = True
-            else:
-                if not stop.is_set():
-                    LOG.error("tracked scanner returned unexpectedly")
-                    failed.set()
-                    server.should_exit = True
+                pass
+            LOG.error("tracked scanner exited unexpectedly")
+            failed.set()
+            server.should_exit = True
 
         @asynccontextmanager
         async def lifespan(app):
