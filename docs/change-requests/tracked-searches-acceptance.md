@@ -14,6 +14,7 @@ W5 integration and W6 cleanup are excluded.
 | W3.3 | fd3d842, CI 47721251091 and HTTP 47721251276 passed |
 | Live A8 | 73ef30f, tracked-live workflow 47721203337 passed |
 | W4 | f3f1072, CI 47722696667 (9/9) / HTTP 47722696590 passed |
+| Completeness review | afb2c0a, CI 47723746622 (9/9) / HTTP 47723746594 passed |
 
 The HTTP integration uses the actual hardened Docker image and independent
 MCP sessions with a test-only offline REST fixture. It validates singleton,
@@ -75,6 +76,17 @@ DNS resolution is OS-managed, not a strict end-to-end deadline.
 No durable outbox, replay, retry or external notification on failed scans.
 
 The recorded live workload is pinned to W3.3; W4 changes only post-commit
-notification, not query collection. Final W4 regression passed at f3f1072 (CI 47722696667; HTTP 47722696590). The
-subsequent completeness-review tests require a new green CI at their own head. No production migration
-or Tasks trigger integration is implied by these results.
+notification, not query collection. Final W4 regression passed at f3f1072.
+The completeness-review commit afb2c0a also passed full CI, including
+historical schema migrations, fractional radius boundary tests, additional
+diff/checkpoint cases and the container-to-HTTP-receiver webhook test.
+
+## Final self-review
+
+Keep the existing scan invalidation at publication and the existing network
+failure handling. Earlier scan cancellation and additional network failure
+hardening were explicitly deemed unnecessary for this monitoring workload.
+The final cleanup only avoids reading snapshot item JSON when returning
+publication metadata or validating a checkpoint target, and removes an
+unused import. No contract, schema, scheduling or delivery changes.
+No production migration or Tasks trigger integration is implied.

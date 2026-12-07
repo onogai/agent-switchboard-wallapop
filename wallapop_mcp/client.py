@@ -35,7 +35,7 @@ from .diagnostics import diagnostic_message, safe_error_payload
 from .http import ApiError, NotSentError, Response, eprint, http_request, http_request_raw
 from .models import Item, compact_listing, coordinate_pair, deep_find, extract_items, first, listing_distance_km, normalize_item
 from .search import (
-    CATEGORY_CACHE_TTL, CONDITIONS, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
+    CATEGORY_CACHE_TTL, MAX_PAGES, ORDERS, DetailLevel, SearchResult,
     finite_number, normalize_search_item, parse_page, positive_id, project, projection, validate_cursor, validate_search_criteria,
 )
 from .tokens import user_hash_of

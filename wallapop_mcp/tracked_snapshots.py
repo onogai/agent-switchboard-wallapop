@@ -60,8 +60,8 @@ def _metadata(row) -> dict:
             "price_conflicts": row["price_conflicts"]}
 
 
-def _snapshot(db, search_id, snapshot_id):
-    row = db.execute("SELECT * FROM snapshots WHERE tracked_search_id=? AND id=?",
+def _snapshot(db, search_id, snapshot_id, *, columns="*"):
+    row = db.execute(f"SELECT {columns} FROM snapshots WHERE tracked_search_id=? AND id=?",
                      (search_id, snapshot_id)).fetchone()
     if row is None:
         raise ValueError("unknown snapshot ID for tracked search")
@@ -99,7 +99,7 @@ def publish(path: Path, search_id: str, scan_id: str, queries: list[dict], obser
         )
         db.execute("UPDATE tracked_searches SET last_scan_at=?, last_success_at=?, next_scan_at=?, "
                    "last_error=NULL, active_scan_id=NULL WHERE id=?", (captured, captured, due, search_id))
-        result = {"ok": True, **_metadata(_snapshot(db, search_id, scan_id))}
+        result = {"ok": True, **_metadata(_snapshot(db, search_id, scan_id, columns=_METADATA))}
         if capture_notification:
             result["_notification"] = notification
         return result
@@ -153,7 +153,7 @@ def set_checkpoint(path: Path, search_id: str, name: str, snapshot_id: str) -> d
     _identifier(name, "checkpoint name")
     with tracked.database(path) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        _snapshot(db, search_id, snapshot_id)
+        _snapshot(db, search_id, snapshot_id, columns="id")
         db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(tracked_search_id,name)"
                    " DO UPDATE SET snapshot_id=excluded.snapshot_id", (search_id, name, snapshot_id))
         return {"ok": True, "name": name, "snapshot_id": snapshot_id}
