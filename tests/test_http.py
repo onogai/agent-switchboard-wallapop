@@ -394,3 +394,36 @@ def test_is_retry_safe_helper():
     assert is_retry_safe("PUT") is False
     assert is_retry_safe("DELETE") is False
     assert is_retry_safe("GET", has_body=True) is False
+
+
+def test_concurrent_callers_reserve_one_timeline(monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(3)
+    delays = []
+    # Both callers see the same instant, even while the other sleeps.
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return 100.0
+
+        @staticmethod
+        def sleep(seconds):
+            delays.append(seconds)
+
+    monkeypatch.setattr(http_mod, "time", Clock())
+    monkeypatch.setattr(http_mod, "RATE_PACE", 2.0)
+    monkeypatch.setattr(http_mod, "LAST_REQUEST", 0.0)
+    def caller():
+        barrier.wait()
+        http_mod._pace()
+
+    threads = [threading.Thread(target=caller) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    for thread in threads:
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+    assert delays == [2.0]
+    assert http_mod.LAST_REQUEST == 104.0

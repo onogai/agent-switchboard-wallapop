@@ -1,9 +1,8 @@
 # HTTP and Switchboard deployment
 
 The Python package, CLI and native stdio MCP remain independent. The HTTP image uses
-Supergateway 4.2.2 with stateful Streamable HTTP and a mandatory key file.
-Each legacy MCP session has its own child process; this does not promise a
-persistent child across independent Gateway sessions.
+the Python MCP SDK's native stateless Streamable HTTP and a mandatory key file.
+One server process serves all MCP clients and owns the optional scanner thread.
 
 ## Standalone HTTP
 
@@ -80,8 +79,8 @@ Use `--second-scan` for a second fresh scan. Gateway tool calls have a 60-second
 
 `WALLAPOP_TRACKED_MONITOR_ENABLED=true` is the current default. Set it to
 `false` in the add-on environment and restart to hide tracked tools without
-removing local state. The HTTP entrypoint directly execs Supergateway when
-monitoring is disabled; otherwise it supervises a single scanner and gateway.
-Set WALLAPOP_TRACKED_SCAN_PACE (2 seconds) and WALLAPOP_TRACKED_RETENTION_DAYS
-(30 days) in the Compose environment if needed.
+removing local state. The native HTTP server owns one optional scanner thread.
+Set WALLAPOP_RATE_PACE (2 seconds, shared across all REST calls) and
+WALLAPOP_TRACKED_RETENTION_DAYS (30 days) in the Compose environment if needed.
+WALLAPOP_RATE_PACE replaces the former scanner-only WALLAPOP_TRACKED_SCAN_PACE.
 See [tracked searches](docs/TRACKED_SEARCHES.md).

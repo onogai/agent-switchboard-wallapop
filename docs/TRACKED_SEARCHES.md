@@ -28,8 +28,8 @@ require --allow-writes. Deletion destroys local state, not marketplace data.
 
 Global `WALLAPOP_TRACKED_MONITOR_ENABLED` defaults to true for this release;
 false hides all tracked tools and leaves the database untouched. Restart to
-apply changes. The HTTP entrypoint starts one scanner and supervises it with
-Supergateway; when false it execs Supergateway directly. No Core changes are required.
+apply changes. The native HTTP server owns one scanner thread; when false
+it starts no scanner. No Core changes are required.
 
 Manual W2 test: start an isolated HTTP add-on with an empty /data and a test
 MCP token, create a definition, read/list it, disable/re-enable, restart and
@@ -57,7 +57,7 @@ checkpoint snapshots. The periodic worker and automatic cleanup start in W3.2.
 
 ## W3.2 scheduling
 
-The worker is a single sequential process; MCP never runs a scan directly.
+The worker is a single sequential background thread; MCP never runs a scan directly.
 `tracked_search_scan(search_id)` requires write access and returns
 status queued or already_running. Disabled definitions reject manual scans.
 Successful and failed completion times are recorded as last_scan_at;
@@ -66,21 +66,25 @@ A claim interrupted by shutdown is recovered on next startup; missed
 intervals are coalesced. Name/interval edits preserve active claims;
 criteria changes and disable invalidate them. Idle poll: 5 seconds.
 Retention runs at startup and hourly, including for disabled definitions.
-Scanner REST request starts (including retries) use the existing process-local
-rate limiter, configured by WALLAPOP_TRACKED_SCAN_PACE (default 2 seconds).
+All Wallapop REST request attempts, including foreground MCP and scanner
+retries, share the existing process-wide limiter configured by WALLAPOP_RATE_PACE
+(default 2 seconds in the HTTP image; CLI/stdio retain 1 second). This replaces
+WALLAPOP_TRACKED_SCAN_PACE. Local DB operations and outgoing webhooks are not
+paced by this limiter.
 WALLAPOP_TRACKED_RETENTION_DAYS defaults to 30. Both are global settings.
 The container integration is described below.
 
 
 ## HTTP deployment and acceptance (W3.3)
 
-The HTTP image entrypoint supervises the existing authenticated Supergateway
-and one independent scanner. Neither CLI nor native stdio MCP starts a worker.
-The worker uses an OS-held lock in /data; an unexpected worker or gateway exit
-terminates the container with nonzero status so the existing Docker restart
-policy applies. SIGTERM is forwarded to both process groups with bounded
-shutdown; an interrupted scan is retried after restart. With the global flag
-false there is no supervisor or scanner and the tracked state is not opened.
+The native authenticated HTTP server uses the Python MCP SDK and owns a single
+scanner thread. Neither CLI nor native stdio MCP starts a worker. The worker
+uses an OS-held lock in /data; an unexpected worker exit requests server
+shutdown and a nonzero process exit so the existing Docker restart policy
+applies. SIGTERM stops accepting requests and signals the scanner on application
+shutdown; a bounded join permits exit even if an upstream call is still blocked.
+An interrupted scan is retried after restart. With the global flag false there
+is no scanner and the tracked state is not opened.
 Compose exposes the three settings documented above; changing them requires
 container recreation/restart with the new environment.
 
@@ -88,7 +92,7 @@ Offline deployment acceptance: build the real image as wallapop-http:test
 and run scripts/smoke_tracked_http.py with Docker and fastmcp installed.
 This uses a temporary state directory and test-only mounted REST fixture,
 not real Wallapop data. It checks concurrent MCP sessions, successful
-autonomous scans without sessions, restart, child failure and disabled mode, plus an actual post-commit HTTP
+autonomous scans without sessions, restart, worker failure and disabled mode, plus an actual post-commit HTTP
 webhook registered via MCP, no signal for unchanged/removed subscriptions,
 and a consumer checkpoint diff across missed signals.
 

@@ -186,7 +186,7 @@ Ordinary `item_search` now returns a structured page result. Use `max_distance_k
 The HTTP add-on owns a singleton autonomous scanner. Native stdio exposes
 the management tools but does not start the worker. Set
 `WALLAPOP_TRACKED_MONITOR_ENABLED=false` to hide these tools and skip the
-scanner/supervisor entirely. No account login is needed. The eight tracked
+scanner entirely. No account login is needed. The eight tracked
 mutations require `--allow-writes`.
 
 | Tool | Required args | What it does |
@@ -324,7 +324,7 @@ flowchart LR
 | `WALLAPOP_CONFIG_DIR` | `~/.config/wallapop-mcp` | Where credentials and the session are stored |
 | `WALLAPOP_ACCESS_TOKEN` | — | Access token used instead of the stored session |
 | `WALLAPOP_REFRESH_TOKEN` | — | Refresh token paired with the access token |
-| `WALLAPOP_RATE_PACE` | `1.0` | Minimum seconds between request starts |
+| `WALLAPOP_RATE_PACE` | `1.0` CLI/stdio; `2.0` HTTP image | Shared minimum interval between reserved REST request starts |
 
 ## Troubleshooting
 

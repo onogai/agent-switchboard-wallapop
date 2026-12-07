@@ -139,9 +139,8 @@ def test_rename_and_interval_change_during_scan(state, monkeypatch):
 
 
 def test_scanner_config(monkeypatch):
-    monkeypatch.delenv("WALLAPOP_TRACKED_SCAN_PACE", raising=False)
     monkeypatch.delenv("WALLAPOP_TRACKED_RETENTION_DAYS", raising=False)
-    assert scanner.settings() == (2.0, 30)
-    monkeypatch.setenv("WALLAPOP_TRACKED_SCAN_PACE", "nan")
+    assert scanner.retention_days() == 30
+    monkeypatch.setenv("WALLAPOP_TRACKED_RETENTION_DAYS", "0")
     with pytest.raises(ValueError):
-        scanner.settings()
+        scanner.retention_days()
