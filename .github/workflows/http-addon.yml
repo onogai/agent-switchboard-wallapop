@@ -10,30 +10,45 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python -m pip install fastmcp==4.1.4
       - run: docker build -f packaging/http/Dockerfile -t wallapop-http:test .
+      - name: Build W2–W4 comparison image with the same MCP SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$(mktemp -d)"
+          trap 'rm -rf "$baseline"' EXIT
+          git archive 69b9ff54b9f7992c7f6c6d17add3302e5c965362 | tar -x -C "$baseline"
+          sed -i "s|pip install --no-cache-dir /src|pip install --no-cache-dir 'mcp==2.3.0' /src|" "$baseline/packaging/http/Dockerfile"
+          docker build -f "$baseline/packaging/http/Dockerfile" -t wallapop-http:baseline "$baseline"
       - name: Validate bearer auth and MCP under add-on runtime constraints
         shell: bash
         run: |
           set -euo pipefail
           state="$(mktemp -d)"
-          trap 'docker rm -f wallapop-http-test >/dev/null 2>&1 || true; rm -rf "$state"' EXIT
-          mkdir -m 700 "$state/data"
+          trap 'docker rm -f wallapop-http-test wallapop-http-baseline >/dev/null 2>&1 || true; rm -rf "$state"' EXIT
+          mkdir -m 700 "$state/data" "$state/baseline"
           umask 077
           python -c 'import secrets; print(secrets.token_urlsafe(48))' > "$state/mcptoken"
           docker run -d --name wallapop-http-test --user "$(id -u):$(id -g)" \
             --read-only --tmpfs /tmp:rw,nosuid,noexec,size=128m --cap-drop ALL \
             --security-opt no-new-privileges:true -p 127.0.0.1:18768:8768 \
             -v "$state/data:/data" -v "$state/mcptoken:/run/secrets/mcptoken:ro" wallapop-http:test
+          docker run -d --name wallapop-http-baseline --user "$(id -u):$(id -g)" \
+            --read-only --tmpfs /tmp:rw,nosuid,noexec,size=128m --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:18770:8768 \
+            -v "$state/baseline:/data" -v "$state/mcptoken:/run/secrets/mcptoken:ro" wallapop-http:baseline
           for i in $(seq 1 30); do
-            if curl -s -o /dev/null http://127.0.0.1:18768/mcp; then break; fi
+            if curl -s -o /dev/null http://127.0.0.1:18768/mcp && curl -s -o /dev/null http://127.0.0.1:18770/mcp; then break; fi
             sleep 1
           done
           expected="$(docker exec wallapop-http-test python -c 'import json; from wallapop_mcp.mcp_server import _READ_TOOLS, _WRITE_TOOLS; print(json.dumps(list(_READ_TOOLS) + list(_WRITE_TOOLS)))')"
-          python scripts/smoke_http.py http://127.0.0.1:18768/mcp "$state/mcptoken" "$expected"
+          python scripts/smoke_http.py http://127.0.0.1:18768/mcp "$state/mcptoken" "$expected" http://127.0.0.1:18770/mcp
 
       - name: Validate autonomous tracked scanner lifecycle (offline REST fixture)
         run: python scripts/smoke_tracked_http.py
