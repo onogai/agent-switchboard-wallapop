@@ -15,16 +15,19 @@ KINDS = ("new", "price_drop", "price_increase", "updated", "not_observed")
 _METADATA = "id, tracked_search_id, captured_at, queries, diagnostics, item_count, price_conflicts"
 
 
-def collect(client, queries: list[dict]) -> dict:
+def collect(client, queries: list[dict], *, check=lambda: None) -> dict:
     """Scan every cursor; no database access or public-search deduplication."""
     observations, memberships, prices = {}, {}, {}
     diagnostics = []
     for position, criteria in enumerate(queries):
+        check()
         params, center = client._prepare_search(**criteria, order_by="newest")
         radius = criteria.get("max_distance_km")
         pages = eligible = duplicates = outside = unknown = 0
         seen = set()
+        check()
         for raw_items, _ in client._search_pages(params):
+            check()
             pages += 1
             for raw in raw_items:
                 record = normalize_search_item(raw, center)
@@ -42,6 +45,7 @@ def collect(client, queries: list[dict]) -> dict:
                     duplicates += 1
                 seen.add(record["id"])
                 collect_observation(observations, memberships, prices, project(record, STANDARD), position)
+            check()
         diagnostics.append({"query_position": position, "pages": pages, "unique_items": len(seen),
                             "eligible_observations": eligible, "duplicates": duplicates,
                             "outside_radius": outside, "unknown_location": unknown})

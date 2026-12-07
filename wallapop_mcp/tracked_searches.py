@@ -225,7 +225,7 @@ def update_search(path: Path, search_id: str, *, name: str | None = None,
             changes.update(next_scan_at=None, active_scan_id=None)
         elif not row["enabled"] or criteria_changed:
             changes.update(next_scan_at=now, active_scan_id=None, last_error=None)
-        elif "interval_seconds" in changes:
+        elif "interval_seconds" in changes and row["active_scan_id"] is None:
             completion = row["last_scan_at"]
             changes["next_scan_at"] = (
                 timestamp(datetime.fromisoformat(completion) + timedelta(seconds=changes["interval_seconds"]))
@@ -243,3 +243,64 @@ def delete_search(path: Path, search_id: str) -> dict:
         _row(db, search_id)
         db.execute("DELETE FROM tracked_searches WHERE id=?", (search_id,))
         return {"ok": True, "id": search_id}
+
+
+def request_scan(path: Path, search_id: str) -> dict:
+    """Make a search due now without enqueuing duplicate work."""
+    with database(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = _row(db, search_id)
+        if not row["enabled"]:
+            raise ValueError("tracked search is disabled; enable it first")
+        if row["active_scan_id"] is not None:
+            return {"ok": True, "search_id": search_id, "status": "already_running"}
+        now = timestamp(utc_now())
+        if row["next_scan_at"] is None or row["next_scan_at"] > now:
+            db.execute("UPDATE tracked_searches SET next_scan_at=? WHERE id=?", (now, search_id))
+        return {"ok": True, "search_id": search_id, "status": "queued"}
+
+
+def recover_interrupted(path: Path) -> int:
+    """Called once at singleton worker startup; never publish partial work."""
+    with database(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        now = timestamp(utc_now())
+        return db.execute(
+            "UPDATE tracked_searches SET active_scan_id=NULL, "
+            "next_scan_at=CASE WHEN enabled=0 THEN NULL "
+            "WHEN next_scan_at IS NULL OR next_scan_at>? THEN ? ELSE next_scan_at END "
+            "WHERE active_scan_id IS NOT NULL", (now, now)
+        ).rowcount
+
+
+def claim_due(path: Path) -> dict | None:
+    """Claim the oldest due search; no network calls inside this transaction."""
+    with database(path) as db:
+        now = timestamp(utc_now())
+        # Read-only fast path keeps idle polls from taking a write lock.
+        sql = ("SELECT * FROM tracked_searches WHERE enabled=1 AND next_scan_at<=? "
+               "AND active_scan_id IS NULL ORDER BY next_scan_at,id LIMIT 1")
+        if db.execute(sql, (now,)).fetchone() is None:
+            return None
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM tracked_searches WHERE active_scan_id IS NOT NULL LIMIT 1").fetchone():
+                return None
+            row = db.execute(sql, (now,)).fetchone()
+            if row is None:
+                return None
+            scan_id = str(uuid.uuid4())
+            db.execute("UPDATE tracked_searches SET active_scan_id=? WHERE id=?", (scan_id, row["id"]))
+            return {"search_id": row["id"], "scan_id": scan_id, "queries": json.loads(row["queries"])}
+
+
+def record_failure(path: Path, search_id: str, scan_id: str, error: str) -> bool:
+    """Record an unsuccessful completion only if the claim is still current."""
+    with database(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        now = utc_now()
+        return bool(db.execute(
+            "UPDATE tracked_searches SET active_scan_id=NULL,last_scan_at=?,last_error=?,next_scan_at=? "
+            "WHERE id=? AND enabled=1 AND active_scan_id=?",
+            (timestamp(now), error, timestamp(now + timedelta(minutes=15)), search_id, scan_id)
+        ).rowcount)

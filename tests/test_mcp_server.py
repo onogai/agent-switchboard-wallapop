@@ -27,7 +27,7 @@ WRITE_TOOLS = {
     "offer_counter", "my_listing_publish", "my_listing_edit", "my_listing_reserve",
     "my_listing_mark_sold", "my_listing_pause", "my_listing_delete", "saved_search_create",
     "saved_search_delete", "tracked_search_create", "tracked_search_update", "tracked_search_delete",
-    "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint",
+    "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint", "tracked_search_scan",
 }
 
 

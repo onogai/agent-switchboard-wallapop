@@ -489,6 +489,11 @@ def tracked_search_delete(search_id: str) -> dict:
     return _tracked_call(tracked_searches.delete_search, search_id)
 
 
+def tracked_search_scan(search_id: str) -> dict:
+    """Request an immediate scan of an enabled search; coalesces pending or running work."""
+    return _tracked_call(tracked_searches.request_scan, search_id)
+
+
 def tracked_search_list_snapshots(search_id: str, offset: int = 0, limit: int = 50) -> dict:
     """List complete tracked snapshots newest first; metadata only."""
     return _tracked_call(tracked_snapshots.list_snapshots, search_id, offset, limit)
@@ -786,6 +791,7 @@ _WRITE_TOOLS = {
     "tracked_search_create": tracked_search_create,
     "tracked_search_update": tracked_search_update,
     "tracked_search_delete": tracked_search_delete,
+    "tracked_search_scan": tracked_search_scan,
     "tracked_search_set_checkpoint": tracked_search_set_checkpoint,
     "tracked_search_delete_checkpoint": tracked_search_delete_checkpoint,
 }
@@ -838,9 +844,9 @@ def build_server(allow_writes: bool):
                 if not tracked_enabled:
                     continue
                 hints = ToolAnnotations(readOnlyHint=False,
-                                        destructiveHint=name != "tracked_search_create",
-                                        idempotentHint=name in {"tracked_search_update", "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint"},
-                                        openWorldHint=False)
+                                        destructiveHint=name not in {"tracked_search_create", "tracked_search_scan"},
+                                        idempotentHint=name in {"tracked_search_update", "tracked_search_set_checkpoint", "tracked_search_delete_checkpoint", "tracked_search_scan"},
+                                        openWorldHint=name == "tracked_search_scan")
             else:
                 hints = ToolAnnotations(readOnlyHint=False, destructiveHint=True,
                                         idempotentHint=False, openWorldHint=True)

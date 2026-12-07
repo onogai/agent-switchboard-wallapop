@@ -53,3 +53,20 @@ Absent baseline means all target listings are new. Criteria changes do not
 reset history; search_scope_changed flags differing captured query arrays.
 Checkpoint mutations require write access. Retention pins latest and named
 checkpoint snapshots. The periodic worker and automatic cleanup start in W3.2.
+
+
+## W3.2 scheduling
+
+The worker is a single sequential process; MCP never runs a scan directly.
+`tracked_search_scan(search_id)` requires write access and returns
+status queued or already_running. Disabled definitions reject manual scans.
+Successful and failed completion times are recorded as last_scan_at;
+last_success_at changes only on success. Failure retries in 15 minutes.
+A claim interrupted by shutdown is recovered on next startup; missed
+intervals are coalesced. Name/interval edits preserve active claims;
+criteria changes and disable invalidate them. Idle poll: 5 seconds.
+Retention runs at startup and hourly, including for disabled definitions.
+Scanner REST request starts (including retries) use the existing process-local
+rate limiter, configured by WALLAPOP_TRACKED_SCAN_PACE (default 2 seconds).
+WALLAPOP_TRACKED_RETENTION_DAYS defaults to 30. Both are global settings.
+The container wiring and deployed acceptance follow in W3.3.
