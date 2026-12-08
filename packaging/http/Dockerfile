@@ -7,6 +7,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE /src/
 COPY wallapop_mcp /src/wallapop_mcp
-RUN pip install --no-cache-dir 'mcp==2.3.0' /src
+RUN chmod -R a+rX /src && pip install --no-cache-dir 'mcp==2.3.0' /src
 EXPOSE 8768
 CMD ["python", "-m", "wallapop_mcp.http_entrypoint"]
