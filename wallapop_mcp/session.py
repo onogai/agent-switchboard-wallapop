@@ -27,13 +27,14 @@ class SessionError(ApiError):
     """Raised when no usable session (credentials or browser cookies) exists."""
 
 
-def build_client(required: bool = True) -> tuple[Wallapop, dict]:
+def build_client(required: bool = True, *, refresh: bool = True) -> tuple[Wallapop, dict]:
     """Return ``(client, credentials)`` built from the stored session.
 
     The access token is taken from the stored credentials, else from the
     stored browser session; when only the browser session exists a token is
     minted from it.  The client is wired to persist any refreshed token back
-    to the local credential/session files.
+    to the local credential/session files. With refresh=False, only local
+    credentials are loaded; the caller owns any later refresh.
 
     Raises :class:`SessionError` when ``required`` is True and no token could
     be obtained.
@@ -57,7 +58,7 @@ def build_client(required: bool = True) -> tuple[Wallapop, dict]:
     web_cookies = session if session.get("__Secure-next-auth.session-token") else None
     token = creds.get("access_token") or session.get("accessToken") or ""
     minted = False
-    if not token and web_cookies:
+    if refresh and not token and web_cookies:
         refreshed = refresh_web_session(web_cookies)
         if refreshed:
             token = refreshed
@@ -89,7 +90,8 @@ def build_client(required: bool = True) -> tuple[Wallapop, dict]:
     )
     if token:
         client.user = creds.get("user", {}) or {}
-        refresh_if_expired(client)
+        if refresh:
+            refresh_if_expired(client)
         if minted or (env_session and not creds.get("access_token")):
             persist(client)
     return client, creds

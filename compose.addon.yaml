@@ -3,22 +3,33 @@ services:
     build:
       context: .
       dockerfile: packaging/http/Dockerfile
+    labels:
+      com.switchboard.addon.state: "${SWITCHBOARD_ADDON_STATE_DIR:?}"
     user: "${HOST_UID:?}:${HOST_GID:?}"
     restart: unless-stopped
     environment:
       HOME: /tmp
       WALLAPOP_CONFIG_DIR: /data
       WALLAPOP_TRACKED_MONITOR_ENABLED: "${WALLAPOP_TRACKED_MONITOR_ENABLED:-true}"
-      WALLAPOP_TRACKED_SCAN_PACE: "${WALLAPOP_TRACKED_SCAN_PACE:-2}"
+      WALLAPOP_RATE_PACE: "${WALLAPOP_RATE_PACE:-2}"
       WALLAPOP_TRACKED_RETENTION_DAYS: "${WALLAPOP_TRACKED_RETENTION_DAYS:-30}"
     stop_grace_period: 15s
     volumes:
-      - "${SWITCHBOARD_ADDON_STATE:?}/data:/data"
-      - "${SWITCHBOARD_ADDON_STATE:?}/secrets/mcptoken:/run/secrets/mcptoken:ro"
+      - type: bind
+        source: ${SWITCHBOARD_ADDON_STATE_DIR:?}/data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SWITCHBOARD_ADDON_STATE_DIR:?}/secrets/mcptoken
+        target: /run/secrets/mcptoken
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       addons:
         aliases:
-          - "${SWITCHBOARD_ADDON_DNS:?}"
+          - "${SWITCHBOARD_ADDON_INSTANCE_NAME:?}"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,noexec,size=128m
@@ -38,4 +49,4 @@ services:
 networks:
   addons:
     external: true
-    name: "${SWITCHBOARD_ADDONS_NETWORK:?}"
+    name: "${SWITCHBOARD_NETWORK:?}"

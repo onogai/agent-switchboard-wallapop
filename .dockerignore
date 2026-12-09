@@ -6,3 +6,4 @@ cookies.txt
 credentials.json
 session.json
 .env
+switchboard_shared/

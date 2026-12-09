@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import logging
-import math
 import os
 import re
-import signal
 import threading
 import time
 from pathlib import Path
 
-from . import config, http, tracked_searches as tracked, tracked_snapshots as snapshots, webhooks
+from . import tracked_searches as tracked, tracked_snapshots as snapshots, webhooks
 from .client import Wallapop
 from .http import ApiError
 
@@ -23,15 +21,14 @@ class Interrupted(Exception):
     """Stop without publishing a partial observation."""
 
 
-def settings() -> tuple[float, int]:
+def retention_days() -> int:
     try:
-        pace = float(os.environ.get("WALLAPOP_TRACKED_SCAN_PACE", "2"))
         retention = int(os.environ.get("WALLAPOP_TRACKED_RETENTION_DAYS", "30"))
-        if not math.isfinite(pace) or pace <= 0 or not 1 <= retention <= 36500:
+        if not 1 <= retention <= 36500:
             raise ValueError
     except ValueError:
-        raise ValueError("invalid tracked scanner pacing or retention configuration") from None
-    return pace, retention
+        raise ValueError("invalid tracked scanner retention configuration") from None
+    return retention
 
 
 def _safe_failure(exc: Exception) -> str:
@@ -104,33 +101,14 @@ def run(path: Path, client, stop: threading.Event, retention_days: int) -> None:
     LOG.info("tracked scanner stopped")
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if not tracked.monitor_enabled():
-        return 0
-    pace, retention = settings()
-    # Existing process-local limiter covers all search pages, category requests
-    # and retry attempts. The independent MCP processes retain their own pace.
-    http.RATE_PACE = pace
-    stop = threading.Event()
-    def shutdown(signum, frame):
-        stop.set()
-    signal.signal(signal.SIGTERM, shutdown)
-    signal.signal(signal.SIGINT, shutdown)
-    path = Path(config.CONFIG_DIR) / "tracked-searches.sqlite3"
-    # This entry point is owned by the HTTP container supervisor only.
-    # An OS-held advisory lock prevents accidental duplicate worker invocations.
+def run_locked(path: Path, stop: threading.Event, retention: int) -> None:
+    """Own the autonomous worker and its anonymous client for the HTTP server."""
     import fcntl
+
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".scanner.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            LOG.error("tracked scanner already running")
-            return 1
+            raise RuntimeError("tracked scanner already running") from None
         run(path, Wallapop(), stop, retention)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

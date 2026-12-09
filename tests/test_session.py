@@ -137,3 +137,22 @@ def test_session_info_returns_only_metadata(stored):
     result = session_mod.session_info()
     assert result == {"source": "browser", "logged_in": True, "expiry": None}
     assert stored["minted"] is None
+
+
+def test_deferred_client_retains_cookie_without_minting(stored):
+    stored["session"] = {"__Secure-next-auth.session-token": "st", "device_id": "d1"}
+    client, _ = build_client(required=False, refresh=False)
+    assert client.token is None
+    assert client.web_cookies == stored["session"]
+    assert stored["minted"] is None
+    assert stored["saved_creds"] is None
+
+
+def test_deferred_client_does_not_refresh_expired_token(stored, monkeypatch):
+    stored["creds"] = {"access_token": "expired-token", "refresh_token": "refresh"}
+    def unexpected(client):
+        pytest.fail("startup attempted a refresh")
+    monkeypatch.setattr(session_mod, "refresh_if_expired", unexpected)
+    client, _ = build_client(required=False, refresh=False)
+    assert client.token == "expired-token"
+    assert client.refresh_token == "refresh"

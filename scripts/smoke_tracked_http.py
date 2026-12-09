@@ -47,19 +47,19 @@ async def ready():
     await wait_for(probe)
 
 
-def process_count(module):
+def server_process_count():
     # Read actual process argv inside the image (no procps dependency).
-    code = """import os,sys
+    code = """import os
 count=0
 for name in os.listdir('/proc'):
     if not name.isdigit(): continue
     try:
         args=open('/proc/'+name+'/cmdline','rb').read().split(b'\\0')
     except OSError: continue
-    if b'-m' in args and sys.argv[1].encode() in args: count+=1
+    if b'-m' in args and b'wallapop_mcp.http_entrypoint' in args: count+=1
 print(count)
 """
-    return int(docker("exec", NAME, "python", "-c", code, module))
+    return int(docker("exec", NAME, "python", "-c", code))
 
 
 def start(state, token_file, enabled):
@@ -85,6 +85,7 @@ async def main():
     with tempfile.TemporaryDirectory() as root:
         state = Path(root) / "data"
         state.mkdir(mode=0o700)
+        (state / "session.json").write_text(json.dumps({"__Secure-next-auth.session-token": "fixture-cookie"}))
         key = Path(root) / "mcptoken"
         key.write_text(secrets.token_urlsafe(48))
         key.chmod(0o600)
@@ -116,8 +117,14 @@ async def main():
         try:
             start(state, key, "true")
             await ready()
-            await wait_for(lambda: process_count("wallapop_mcp.scanner") == 1)
-            assert process_count("wallapop_mcp.http_entrypoint") == 1
+            assert server_process_count() == 1
+            assert not (state / "refresh-attempted").exists()
+            async with client() as a:
+                account = await a.call_tool("message_unread_count", {}, raise_on_error=False)
+                assert account.is_error
+            assert (state / "refresh-attempted").exists()
+            docker("exec", NAME, "python", "-c",
+                   "import shutil; assert not shutil.which('node') and not shutil.which('supergateway')")
             async with client() as a, client() as b:
                 first = await call(a, "tracked_search_create", name="first", queries=[{"keywords": "test"}],
                                    enabled=False)
@@ -129,7 +136,6 @@ async def main():
                 assert (await call(b, "tracked_search_get_subscription", search_id=sid)) == subscription
                 assert (await call(b, "tracked_search_get", search_id=sid))["id"] == sid
                 await call(a, "tracked_search_update", search_id=sid, enabled=True)
-                assert process_count("wallapop_mcp.scanner") == 1
             # No MCP sessions: observe actual worker completion from disk.
             await wait_for(lambda: count(sid) == 1)
             assert status(sid)["last_success_at"]
@@ -158,47 +164,60 @@ async def main():
                 slow = await call(a, "tracked_search_create", name="interrupt", queries=[{"keywords": "slow"}])
                 slow_id = slow["id"]
             await wait_for(lambda: status(slow_id)["active_scan_id"])
+            async with client() as a, client() as b:
+                # The foreground REST call deliberately blocks; local status and
+                # the tracked DB must still be responsive on the other client.
+                blocked = asyncio.create_task(call(a, "item_search", keywords="foreground"))
+                await asyncio.sleep(.2)
+                local = await asyncio.wait_for(call(b, "tracked_search_get", search_id=slow_id), 2)
+                assert local["running"]
+                assert not blocked.done()
+                await blocked
+            # A second slow scan ensures shutdown really interrupts collection.
+            async with client() as a:
+                interrupt = await call(a, "tracked_search_create", name="shutdown", queries=[{"keywords": "blocked"}])
+                interrupt_id = interrupt["id"]
+            await wait_for(lambda: (state / "blocked-request").exists())
+            assert status(interrupt_id)["active_scan_id"]
+            stopped_at = time.monotonic()
             docker("stop", "-t", "15", NAME)
-            assert docker("inspect", "-f", "{{.State.ExitCode}}", NAME) == "0"
-            assert count(slow_id) == 0
+            assert time.monotonic() - stopped_at < 15
+            assert docker("inspect", "-f", "{{.State.ExitCode}}", NAME) in ("0", "143")
+            assert count(interrupt_id) == 0
             docker("start", NAME)
             await ready()
-            await wait_for(lambda: count(slow_id) == 1)
+            await wait_for(lambda: count(interrupt_id) == 1)
+            assert count(slow_id) == 1
             assert count(sid) == 3
             async with client() as a:
                 assert (await call(a, "tracked_search_get", search_id=slow_id))["last_success_at"]
-            assert process_count("wallapop_mcp.scanner") == 1
-            # Unexpected child exit must take down the container, not leave a
-            # silently healthy gateway without autonomous monitoring.
-            docker("exec", NAME, "python", "-c", """
-import os, signal
-for p in os.listdir('/proc'):
-    if not p.isdigit(): continue
-    try:
-        args = open('/proc/'+p+'/cmdline','rb').read().split(b'\\0')
-    except OSError:
-        continue
-    if b'-m' in args and b'wallapop_mcp.scanner' in args:
-        os.kill(int(p), signal.SIGKILL)
-        break
-else:
-    raise RuntimeError('scanner not found')
-""")
+            assert server_process_count() == 1
+            # Trigger an unexpected scanner exception in the test-only REST fixture.
+            async with client() as a:
+                await call(a, "tracked_search_create", name="fatal", queries=[{"keywords": "fatal"}])
             await wait_for(lambda: docker("inspect", "-f", "{{.State.Running}}", NAME) == "false")
             assert docker("inspect", "-f", "{{.State.ExitCode}}", NAME) == "1"
             docker("rm", NAME)
-            # The flag off must preserve state and execute the gateway as PID1.
+            # The flag off must preserve state and keep the native server.
             start(state, key, "false")
             await ready()
-            assert process_count("wallapop_mcp.scanner") == 0
-            assert process_count("wallapop_mcp.http_entrypoint") == 0
+            assert server_process_count() == 1
             async with client() as a:
                 names = {t.name for t in await a.list_tools()}
                 assert "item_search" in names and not any(n.startswith("tracked_search_") for n in names)
-            assert count(sid) == 3 and count(slow_id) == 1
+            assert count(sid) == 3 and count(slow_id) == 1 and count(interrupt_id) == 1
             assert len(received) == 1
             docker("rm", "-f", NAME)
-            print("PASS singleton, two MCP sessions, autonomous completion, shutdown/restart, worker failure, disabled mode, post-commit webhook and missed-signal diff")
+            fresh = Path(root) / "disabled"
+            fresh.mkdir(mode=0o700)
+            start(fresh, key, "false")
+            await ready()
+            async with client() as a:
+                assert len(await a.list_tools()) == 36
+            assert not (fresh / "tracked-searches.sqlite3").exists()
+            assert not (fresh / "tracked-searches.scanner.lock").exists()
+            docker("rm", "-f", NAME)
+            print("PASS native HTTP, shared process, concurrent calls, autonomous completion, shutdown/restart, worker failure, disabled mode, post-commit webhook and missed-signal diff")
         finally:
             receiver.shutdown()
             receiver.server_close()

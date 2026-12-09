@@ -1,108 +1,96 @@
-"""HTTP container entrypoint: direct gateway or two supervised process groups.
-
-Only used by the Linux HTTP image. Native CLI and stdio entrypoints never
-start a scanner. The disabled path execs the original gateway command.
-"""
+"""Native Streamable HTTP container entrypoint; CLI/stdio remain independent."""
 from __future__ import annotations
 
-import os
-import signal
-import subprocess
-import sys
-import time
+from contextlib import asynccontextmanager
+import hmac
+import logging
+import math
+from pathlib import Path
+import threading
 
-SHUTDOWN_SECONDS = 8
+import uvicorn
+from starlette.responses import JSONResponse
 
+from . import config, http, mcp_server, scanner, tracked_searches
 
-def enabled() -> bool:
-    value = os.environ.get("WALLAPOP_TRACKED_MONITOR_ENABLED", "true").strip().lower()
-    if value not in ("true", "false"):
-        raise ValueError("WALLAPOP_TRACKED_MONITOR_ENABLED must be true or false")
-    return value == "true"
-
-
-def _signal_group(pid: int, sig: int) -> None:
-    try:
-        os.killpg(pid, sig)
-    except ProcessLookupError:
-        pass
+LOG = logging.getLogger(__name__)
+TOKEN_FILE = Path("/run/secrets/mcptoken")
+SCANNER_JOIN_SECONDS = 5
 
 
-def supervise(gateway: list[str]) -> int:
-    stopping = False
-    children = {}
-    groups = []
+def bearer_app(app, token: bytes):
+    """Authenticate HTTP requests before the SDK sees them; leave lifespan intact."""
+    async def authenticated(scope, receive, send):
+        if scope["type"] == "http":
+            values = [value for name, value in scope["headers"] if name == b"authorization"]
+            scheme, _, supplied = values[0].partition(b" ") if len(values) == 1 else (b"", b"", b"")
+            if scheme.lower() != b"bearer" or not hmac.compare_digest(supplied, token):
+                response = JSONResponse({"error": "Unauthorized"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+                await response(scope, receive, send)
+                return
+        await app(scope, receive, send)
 
-    def shutdown(signum, frame):
-        nonlocal stopping
-        stopping = True
-
-    signal.signal(signal.SIGTERM, shutdown)
-    signal.signal(signal.SIGINT, shutdown)
-    code = 1
-    try:
-        for name, command in (
-            ("scanner", [sys.executable, "-m", "wallapop_mcp.scanner"]),
-            ("gateway", gateway),
-        ):
-            if stopping:
-                break
-            child = subprocess.Popen(command, start_new_session=True)
-            children[child.pid] = (name, child)
-            groups.append(child.pid)
-        while not stopping:
-            # As PID 1 also reap orphaned session children, not just our two
-            # direct children. A direct child exit always tears down the pair.
-            try:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid in children:
-                name, child = children.pop(pid)
-                child.returncode = os.waitstatus_to_exitcode(status)
-                print(f"HTTP supervisor: {name} exited ({os.waitstatus_to_exitcode(status)})",
-                      file=sys.stderr, flush=True)
-                break
-            if pid == 0:
-                time.sleep(0.1)
-        if stopping:
-            code = 0
-    finally:
-        for pid in groups:
-            _signal_group(pid, signal.SIGTERM)
-        deadline = time.monotonic() + SHUTDOWN_SECONDS
-        while time.monotonic() < deadline:
-            try:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-            except ChildProcessError:
-                break
-            if pid == 0:
-                time.sleep(0.1)
-            else:
-                entry = children.pop(pid, None)
-                if entry is not None:
-                    entry[1].returncode = os.waitstatus_to_exitcode(status)
-        # Also terminate any surviving session descendants in either group.
-        for pid in groups:
-            _signal_group(pid, signal.SIGKILL)
-        while True:
-            try:
-                pid, status = os.waitpid(-1, 0)
-                entry = children.pop(pid, None)
-                if entry is not None:
-                    entry[1].returncode = os.waitstatus_to_exitcode(status)
-            except ChildProcessError:
-                break
-    return code
+    return authenticated
 
 
 def main() -> int:
-    gateway = sys.argv[1:]
-    if not gateway:
-        raise ValueError("gateway command required")
-    if not enabled():
-        os.execvp(gateway[0], gateway)
-    return supervise(gateway)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    token = TOKEN_FILE.read_bytes().strip()
+    if not token:
+        raise ValueError("empty MCP bearer token")
+    if not math.isfinite(http.RATE_PACE) or http.RATE_PACE < 0:
+        raise ValueError("invalid Wallapop request pacing")
+    enabled = tracked_searches.monitor_enabled()
+    retention = scanner.retention_days() if enabled else None
+    mcp_server._init(config.CONFIG_DIR, True, defer_refresh=True)
+    mcp = mcp_server.build_server(True)
+    app = mcp.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0",
+    )
+    stop = threading.Event()
+    failed = threading.Event()
+    server = uvicorn.Server(uvicorn.Config(
+        bearer_app(app, token), host="0.0.0.0", port=8768, workers=1,
+        access_log=False, lifespan="on", timeout_graceful_shutdown=5,
+    ))
+
+    if enabled:
+        sdk_lifespan = app.router.lifespan_context
+
+        def worker():
+            try:
+                scanner.run_locked(Path(config.CONFIG_DIR) / tracked_searches.DB_FILENAME,
+                                   stop, retention)
+                if stop.is_set():
+                    return
+            except BaseException:
+                # Avoid logging exception bodies from upstream or user data.
+                pass
+            LOG.error("tracked scanner exited unexpectedly")
+            failed.set()
+            server.should_exit = True
+
+        @asynccontextmanager
+        async def lifespan(app):
+            async with sdk_lifespan(app) as state:
+                # A blocked upstream socket must not hold the container open
+                # indefinitely during shutdown. The existing durable claim is
+                # recovered at next startup if the daemon thread cannot finish.
+                thread = threading.Thread(target=worker, name="tracked-scanner", daemon=True)
+                thread.start()
+                try:
+                    yield state
+                finally:
+                    stop.set()
+                    thread.join(timeout=SCANNER_JOIN_SECONDS)
+                    if thread.is_alive():
+                        LOG.warning("tracked scanner still stopping at shutdown")
+
+        app.router.lifespan_context = lifespan
+
+    server.run()
+    return 1 if failed.is_set() or not server.started else 0
 
 
 if __name__ == "__main__":

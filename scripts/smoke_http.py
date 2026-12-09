@@ -11,6 +11,54 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 
+def initialize_wire(url, token, payload):
+    """Read the actual initialize result from JSON or legacy SSE transport."""
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+               "Authorization": "Bearer " + token}
+    with urllib.request.urlopen(urllib.request.Request(url, payload, headers), timeout=10) as response:
+        if response.headers.get_content_type() == "application/json":
+            return json.load(response)["result"]
+        for line in response:
+            if line.startswith(b"data:"):
+                return json.loads(line[5:])["result"]
+    raise AssertionError("no MCP initialize result")
+
+
+async def compare_baseline(url, baseline, token, payload):
+    current_init = initialize_wire(url, token, payload)
+    old_init = initialize_wire(baseline, token, payload)
+    assert current_init["instructions"] == old_init["instructions"]
+    assert current_init["serverInfo"] == old_init["serverInfo"]
+
+    async def contract(endpoint):
+        async with Client(StreamableHttpTransport(endpoint, headers={"Authorization": "Bearer " + token})) as client:
+            tools = {t.name: t.model_dump(mode="json", by_alias=True, exclude_none=True)
+                     for t in await client.list_tools()}
+            results = {}
+            for name, args in (
+                ("account_status", {}),
+                ("tracked_search_list", {}),
+                ("tracked_search_get", {"search_id": "missing-fixture"}),
+                ("message_unread_count", {}),
+            ):
+                result = await client.call_tool(name, args, raise_on_error=False)
+                results[name] = {
+                    "error": result.is_error,
+                    "structured": result.structured_content,
+                    "content": [c.model_dump(mode="json", by_alias=True, exclude_none=True) for c in result.content],
+                }
+            return tools, results
+
+    old_tools, old_results = await contract(baseline)
+    tools, results = await contract(url)
+    assert tools.keys() == old_tools.keys()
+    for name in tools:
+        assert tools[name] == old_tools[name], f"wire contract changed: {name}"
+    for name in results:
+        assert results[name] == old_results[name], f"result/error changed: {name}"
+    print(f"PASS baseline wire comparison: {len(tools)} complete schemas/annotations, instructions, {len(results)} results/errors")
+
+
 async def main():
     url = sys.argv[1]
     token = Path(sys.argv[2]).read_text().strip()
@@ -49,6 +97,8 @@ async def main():
             assert data["writes_enabled"] is True
             assert data["logged_in"] is False
         print(f"PASS fresh session {index+1}; {time.monotonic()-start:.2f}s")
+    if len(sys.argv) > 4:
+        await compare_baseline(url, sys.argv[4], token, payload)
 
 
 if __name__ == "__main__":

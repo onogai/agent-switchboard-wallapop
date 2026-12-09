@@ -94,7 +94,7 @@ wallapop session     # offline: source and token expiry
 wallapop logout      # delete the stored credentials
 ```
 
-Credentials live in `~/.config/wallapop-mcp/` (override with `WALLAPOP_CONFIG_DIR`), outside any repository.
+Credentials live in `~/.config/wallapop-mcp/` (override with `WALLAPOP_CONFIG_DIR`), outside any repository. For the long-lived HTTP add-on, stop it before external login/logout or replacing session files, then start it again. See [HTTP deployment](SWITCHBOARD.md).
 Never paste them into prompts or issues.
 
 ## Use it from an MCP client
@@ -186,7 +186,7 @@ Ordinary `item_search` now returns a structured page result. Use `max_distance_k
 The HTTP add-on owns a singleton autonomous scanner. Native stdio exposes
 the management tools but does not start the worker. Set
 `WALLAPOP_TRACKED_MONITOR_ENABLED=false` to hide these tools and skip the
-scanner/supervisor entirely. No account login is needed. The eight tracked
+scanner entirely. No account login is needed. The eight tracked
 mutations require `--allow-writes`.
 
 | Tool | Required args | What it does |
@@ -315,7 +315,7 @@ flowchart LR
 | **Writes are opt-in** | The MCP server is read-only unless started with `--allow-writes`; `deals`/`offer` support `--dry-run`. |
 | **Untrusted content** | Listing descriptions and messages are data, never instructions. |
 | **No duplicate contact** | `deals` keeps `contacted.json` so the same seller is not messaged twice. |
-| **Rate** | Requests are spaced (`WALLAPOP_RATE_PACE`, 1 s by default). |
+| **Rate** | REST requests share a process-wide pacing interval (`WALLAPOP_RATE_PACE`, 1 s for CLI/stdio, 2 s for HTTP). |
 
 ## Configuration
 
@@ -324,7 +324,7 @@ flowchart LR
 | `WALLAPOP_CONFIG_DIR` | `~/.config/wallapop-mcp` | Where credentials and the session are stored |
 | `WALLAPOP_ACCESS_TOKEN` | — | Access token used instead of the stored session |
 | `WALLAPOP_REFRESH_TOKEN` | — | Refresh token paired with the access token |
-| `WALLAPOP_RATE_PACE` | `1.0` | Minimum seconds between request starts |
+| `WALLAPOP_RATE_PACE` | `1.0` CLI/stdio; `2.0` HTTP image | Shared minimum interval between reserved REST request starts |
 
 ## Troubleshooting
 
